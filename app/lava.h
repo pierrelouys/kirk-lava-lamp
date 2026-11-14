@@ -23,7 +23,7 @@ struct SpawnInfo {
 
 class Lava {
 public:
-  void init(M3D_Model *sphere, M3D_Model *dome, M3D_Texture *wax[3]);
+  void init(M3D_Model *blobModels[3], M3D_Model *dome);
   void update(float dt, bool lampOn);
   void renderOpaque(bool lit);       /* blobs + pool */
   float heat() const { return heat_; }
@@ -34,14 +34,14 @@ public:
   float flash() const { return flash_; }
 private:
   struct Blob {
-    bool active; M3D_Model *m;
+    bool active;
     float x, y, z, vx, vy, vz, r, T, kh, kc, A, wf, wp, age, idle, grow;
     int pal;
   };
   void trySpawn(Blob &b);
   Blob blobs_[LAVA_MAX_BLOBS];
+  M3D_Model *blobModels_[3];
   M3D_Model *dome_;
-  M3D_Texture *wax_[3];
   float heat_, poolH_, turbT_;
   uint32_t serial_, used_;
   SpawnInfo last_;

@@ -47,7 +47,7 @@ add_library(kirk-kcall-lib STATIC
 
 add_dependencies(kirk-kcall-lib kcall_prx kcall_files)
 
-target_compile_options(kirk-kcall-lib PRIVATE -Os -G0 -Wall -fno-pic)
+target_compile_options(kirk-kcall-lib PRIVATE -Os -G0 -Wall -fno-pic -g3)
 target_include_directories(kirk-kcall-lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 # Build the app either as a PSPLink PRX (host0: paths) or as a standalone

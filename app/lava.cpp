@@ -1,6 +1,8 @@
 #include "lava.h"
 #include "assets_manifest.h"
 #include "psp-log.h"
+#include "diag_state.h"
+#include <pspkernel.h>
 #include <math.h>
 #include <string.h>
 
@@ -10,19 +12,30 @@ static inline float sstep(float a, float b, float x) {
 }
 static inline float byte01(uint8_t b) { return (float)b * (1.0f / 255.0f); }
 
-void Lava::init(M3D_Model *sphere, M3D_Model *dome, M3D_Texture *wax[3]) {
+void Lava::init(M3D_Model *blobModels[3], M3D_Model *dome) {
+  unsigned long long init_start = sceKernelGetSystemTimeWide();
+  pspLogWrite("LAVA: init begin blob_models=%p/%p/%p dome=%p max_blobs=%d",
+              (void *)blobModels[0], (void *)blobModels[1], (void *)blobModels[2],
+              (void *)dome, LAVA_MAX_BLOBS);
   memset(&last_, 0, sizeof(last_));
   dome_ = dome; heat_ = 1.0f; poolH_ = 0.3f; turbT_ = 0; serial_ = 0; used_ = 0; flash_ = 0;
-  for (int i = 0; i < 3; ++i) wax_[i] = wax[i];
+  for (int i = 0; i < 3; ++i) {
+    blobModels_[i] = blobModels[i];
+    pspLogWrite("LAVA: palette model[%d]=%p", i, (void *)blobModels_[i]);
+    DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_INIT, (uint32_t)(10 + i));
+    M3D_ModelSetLighting(blobModels_[i], 0, 0);
+  }
   for (int i = 0; i < LAVA_MAX_BLOBS; ++i) {
     Blob &b = blobs_[i];
     memset(&b, 0, sizeof(b));
-    b.m = (i == 0) ? sphere : M3D_ModelClone(sphere);
-    M3D_ModelSetLighting(b.m, 0, 0);
+    b.pal = 0;
     b.idle = 0.4f + 1.9f * (float)i;          /* staggered first births (timing only; no randomness) */
   }
-  M3D_ModelSetTexture(dome_, 0, 0, wax_[0]);
+  /* Scene::load assigns the dome's texture once.  Do not replace it here:
+   * M3D_ModelSetTexture unloads a model's previous texture. */
+  DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_INIT, 30);
   M3D_ModelSetLighting(dome_, 0, 0);
+  pspLogWrite("LAVA: init done elapsed_us=%llu", sceKernelGetSystemTimeWide() - init_start);
 }
 
 int Lava::active() const {
@@ -31,6 +44,7 @@ int Lava::active() const {
 
 void Lava::trySpawn(Blob &b) {
   KirkRecord rec;
+  DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_FEED_TAKE, 0);
   if (!kirkFeedTake(&rec)) { b.idle = 0.15f; return; }     /* wait for entropy */
   used_++;
   const uint8_t *q = rec.rnd;
@@ -49,7 +63,11 @@ void Lava::trySpawn(Blob &b) {
   b.idle = 1.5f + byte01(q[12]) * 6.0f;      /* rest time AFTER this bubble returns to the pool */
   b.x = rad * cosf(ang); b.z = rad * sinf(ang);
   b.y = poolH_ + b.r * 0.9f; b.vy = 0.02f; b.age = 0; b.grow = 0.35f; b.active = true;
-  M3D_ModelSetTexture(b.m, 0, 0, wax_[b.pal]);
+  /* The palette is represented by one of three independently loaded,
+   * pre-textured models.  Avoid runtime texture swaps: M3D_ModelSetTexture
+   * unloads the previous texture, while M3D_ModelClone shallow-copies the
+   * material-group pointers. */
+  DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_BLOB_PALETTE, (uint32_t)b.pal);
 
   last_.valid = true; last_.serial = ++serial_; last_.recSeq = rec.seq;
   memcpy(last_.rnd, q, KIRK_RND_BYTES);
@@ -71,6 +89,7 @@ void Lava::update(float dt, bool lampOn) {
   if (turbT_ >= 0.25f) {
     turbT_ = 0;
     KirkRecord rec;
+    DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_FEED_TAKE, 1);
     if (kirkFeedTake(&rec)) {
       used_++;
       for (int i = 0; i < LAVA_MAX_BLOBS; ++i) {
@@ -83,11 +102,12 @@ void Lava::update(float dt, bool lampOn) {
   const float H = GLASS_H, c = 2.4f;
   int idleCount = 0;
   for (int i = 0; i < LAVA_MAX_BLOBS; ++i) {
+    DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_SIM_BLOB, (uint32_t)i);
     Blob &b = blobs_[i];
     if (!b.active) {
       ++idleCount;
       b.idle -= dt;
-      if (b.idle <= 0.f && heat_ > 0.55f) trySpawn(b);
+      if (b.idle <= 0.f && heat_ > 0.55f) { DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_FEED_TAKE, (uint32_t)i + 2u); trySpawn(b); }
       continue;
     }
     b.age += dt;
@@ -117,6 +137,7 @@ void Lava::update(float dt, bool lampOn) {
   }
   /* soft blob-blob repulsion so bubbles overlap a little but never merge completely */
   for (int i = 0; i < LAVA_MAX_BLOBS; ++i) for (int j = i + 1; j < LAVA_MAX_BLOBS; ++j) {
+    DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_PAIR_REPULSION, (uint32_t)(i * LAVA_MAX_BLOBS + j));
     Blob &a = blobs_[i], &b = blobs_[j];
     if (!a.active || !b.active) continue;
     float dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
@@ -127,12 +148,17 @@ void Lava::update(float dt, bool lampOn) {
       b.x += dx * k; b.y += dy * k; b.z += dz * k;
     }
   }
+  DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_POOL_ADJUSTMENT, (uint32_t)idleCount);
   float target = 0.10f + 0.055f * (float)idleCount;
   poolH_ += (target - poolH_) * clampf(dt * 1.5f, 0.f, 1.f);
 }
 
 void Lava::renderOpaque(bool lit) {
+  static unsigned int render_count = 0;
+  ++render_count;
+  const bool trace = (render_count == 1 || (render_count % 60u) == 0u);
   const float ox = LAMP_X, oy = GLASS_Y0, oz = LAMP_Z;
+  if (trace) pspLogWrite("LAVA_DRAW: frame-sample=%u begin active=%d lit=%d dome=%p", render_count, active(), lit, (void *)dome_);
   for (int i = 0; i < LAVA_MAX_BLOBS; ++i) {
     Blob &b = blobs_[i];
     if (!b.active) continue;
@@ -140,13 +166,28 @@ void Lava::renderOpaque(bool lit) {
     float sy = 1.f + clampf(fabsf(b.vy) * 1.2f, 0.f, 0.45f) + wob;
     float sx = 1.f / sqrtf(sy);
     float s = b.r * (0.4f + 0.6f * b.grow);
-    M3D_ModelSetPosition(b.m, 0, ox + b.x, oy + b.y, oz + b.z);
-    M3D_ModelSetScale(b.m, 0, s * sx, s * sy, s * sx);
-    M3D_ModelSetLighting(b.m, 0, lit ? 1 : 0);
-    M3D_ModelRender(b.m, 0);
+    M3D_Model *model = (b.pal >= 0 && b.pal < 3) ? blobModels_[b.pal] : blobModels_[0];
+    if (!model) continue;
+    if (trace) pspLogWrite("LAVA_DRAW: blob[%d] pal=%d model=%p pos=%+.3f/%+.3f/%+.3f scale=%+.3f/%+.3f/%+.3f",
+                           i, b.pal, (void *)model, ox + b.x, oy + b.y, oz + b.z, s * sx, s * sy, s * sx);
+    DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_BLOB_POSITION, (uint32_t)i);
+    M3D_ModelSetPosition(model, 0, ox + b.x, oy + b.y, oz + b.z);
+    DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_BLOB_SCALE, (uint32_t)i);
+    M3D_ModelSetScale(model, 0, s * sx, s * sy, s * sx);
+    DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_BLOB_LIGHTING, (uint32_t)i);
+    M3D_ModelSetLighting(model, 0, lit ? 1 : 0);
+    DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_BLOB_RENDER, (uint32_t)i);
+    M3D_ModelRender(model, 0);
   }
+  if (trace) pspLogWrite("LAVA_DRAW: dome ptr=%p pos=%+.3f/%+.3f/%+.3f scale=%+.3f/%+.3f/%+.3f",
+                         (void *)dome_, ox, oy, oz, GLASS_R * 0.97f, poolH_, GLASS_R * 0.97f);
+  DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_DOME_POSITION, 0);
   M3D_ModelSetPosition(dome_, 0, ox, oy, oz);
+  DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_DOME_SCALE, 0);
   M3D_ModelSetScale(dome_, 0, GLASS_R * 0.97f, poolH_, GLASS_R * 0.97f);
+  DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_DOME_LIGHTING, 0);
   M3D_ModelSetLighting(dome_, 0, lit ? 1 : 0);
+  DIAG_MARK(g_diag_main_frame, DIAG_STAGE_LAVA_DOME_RENDER, 0);
   M3D_ModelRender(dome_, 0);
+  if (trace) pspLogWrite("LAVA_DRAW: frame-sample=%u done", render_count);
 }

@@ -35,6 +35,11 @@ struct KirkStats {
   volatile uint32_t dropped;     /* records skipped because nobody took them */
   volatile uint32_t perSec;      /* measured draws per second (1 s window)  */
   volatile uint32_t usPerDraw;   /* smoothed microseconds per KIRK draw     */
+  volatile uint32_t calls;       /* number of bulk kernel calls              */
+  volatile uint32_t lastCallUs;  /* duration of most recent bulk call        */
+  volatile uint32_t maxCallUs;   /* longest bulk call since worker start     */
+  volatile uint32_t lastCallAt;  /* low 32 bits of last call start time (us)  */
+  volatile uint32_t lastBatch;   /* records returned by most recent call    */
   volatile int      lastRc;      /* last kernel return code                 */
   volatile int      failures;    /* consecutive failures                    */
   volatile KirkState state;

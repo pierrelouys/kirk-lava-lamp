@@ -14,8 +14,7 @@ public:
   /* progress(label, done, total) is called while loading. Returns false and
    * fills err if an asset is missing. */
   bool load(void (*progress)(const char *, int, int), char *err, int errLen);
-  M3D_Texture *waxTexture(int i) const;
-  M3D_Model *sphere() const;
+  M3D_Model *blobModel(int palette) const;
   M3D_Model *dome() const;
   void configureLights(const RoomState &s);
   void render(M3D_Camera *cam, Lava &lava, const RoomState &s);

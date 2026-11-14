@@ -1,6 +1,7 @@
 #include "psp-log.h"
 
 #include <pspiofilemgr.h>
+#include <pspkernel.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -43,25 +44,35 @@ int pspLogOpenAppend(const char *path) {
 
 int pspLogWrite(const char *format, ...) {
   char line[768];
+  int prefix;
+  int body;
   int length;
   int written;
   va_list args;
+  unsigned long long now_us;
 
   if (g_psp_log_fd < 0 || format == NULL) {
     return -1;
   }
 
+  now_us = sceKernelGetSystemTimeWide();
+  prefix = snprintf(line, sizeof(line) - 2, "[%llu us] ", now_us);
+  if (prefix < 0 || prefix >= (int)sizeof(line) - 2) {
+    return -3;
+  }
+
   va_start(args, format);
-  length = vsnprintf(line, sizeof(line) - 2, format, args);
+  body = vsnprintf(line + prefix, sizeof(line) - (unsigned)prefix - 2, format, args);
   va_end(args);
 
-  if (length < 0) {
-    return length;
+  if (body < 0) {
+    return body;
   }
-  if (length > (int)sizeof(line) - 3) {
-    length = (int)sizeof(line) - 3;
+  if (body > (int)sizeof(line) - prefix - 3) {
+    body = (int)sizeof(line) - prefix - 3;
   }
 
+  length = prefix + body;
   line[length++] = '\r';
   line[length++] = '\n';
   written = sceIoWrite(g_psp_log_fd, line, length);

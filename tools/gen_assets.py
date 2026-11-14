@@ -864,10 +864,22 @@ def build_art():
     m = Mesh(); frames = Mesh()
     specs = [(-3.7, 3.7, 1.9, 2.6, (0, 0, 0.5, 0.5)), (3.8, 3.7, 3.0, 2.1, (0.5, 0, 1.0, 0.5)), (6.6, 4.25, 1.3, 1.3, (0, 0.5, 0.5, 1.0))]
     z = RZ0 + 0.03
+    frame_uv = {k: (0.55, 0.55, 0.95, 0.95) for k in ("+x", "-x", "+y", "-y", "+z", "-z")}
+    frame_depth = 0.1
     for (cx, cy, w, h, uv) in specs:
-        frame = (0.5, 0.5, 1.0, 1.0)
         fw = 0.14
-        frames.merge(box(w + 2 * fw, h + 2 * fw, 0.1, uv={k: (0.55, 0.55, 0.95, 0.95) for k in ("+x", "-x", "+y", "-y", "+z", "-z")}).xform(T(cx, cy, z + 0.05)))
+        # Build a real four-rail frame. A single box here used to put a solid
+        # wooden slab across the print; at oblique camera angles its depth
+        # could occlude the separate artwork plane.
+        frame_z = z + frame_depth * 0.5
+        rails = (
+            (fw, h, cx - (w + fw) * 0.5, cy),
+            (fw, h, cx + (w + fw) * 0.5, cy),
+            (w + 2 * fw, fw, cx, cy - (h + fw) * 0.5),
+            (w + 2 * fw, fw, cx, cy + (h + fw) * 0.5),
+        )
+        for rw, rh, rx, ry in rails:
+            frames.merge(box(rw, rh, frame_depth, uv=frame_uv).xform(T(rx, ry, frame_z)))
         m.merge(grid_quad((cx - w / 2, cy - h / 2, z + 0.101), (cx + w / 2, cy - h / 2, z + 0.101), (cx + w / 2, cy + h / 2, z + 0.101), (cx - w / 2, cy + h / 2, z + 0.101), 1, 1, (0, 0, 1),
                           uvrect=(uv[0] + 0.004, uv[1] + 0.004, uv[2] - 0.004, uv[3] - 0.004)))
     return m, frames
@@ -876,7 +888,11 @@ def build_art():
 def build_window():
     glass = Mesh(); frame = Mesh(); curt = Mesh()
     x = RX1 - 0.02; zc, yc, w, h = -6.3, 3.5, 3.0, 3.0
-    glass.merge(grid_quad((x, yc - h / 2, zc - w / 2), (x, yc - h / 2, zc + w / 2), (x, yc + h / 2, zc + w / 2), (x, yc + h / 2, zc - w / 2), 1, 1, (-1, 0, 0)))
+    # This image is authored top-to-bottom (sky at row 0, skyline at the
+    # bottom). Reverse V for this surface only; the generator's global PLY
+    # V conversion otherwise leaves the exterior view upside down in M3D.
+    glass.merge(grid_quad((x, yc - h / 2, zc - w / 2), (x, yc - h / 2, zc + w / 2), (x, yc + h / 2, zc + w / 2), (x, yc + h / 2, zc - w / 2), 1, 1, (-1, 0, 0),
+                          uvrect=(0, 1, 1, 0)))
     fr = 0.14
     for (sy, sz, sc) in ((h + 0.3, 0.14, (0, 0)),):
         pass

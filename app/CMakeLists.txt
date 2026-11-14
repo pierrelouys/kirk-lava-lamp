@@ -20,7 +20,7 @@ target_include_directories(kirk-lava-lamp PRIVATE
   ${CMAKE_SOURCE_DIR}
 )
 
-target_compile_options(kirk-lava-lamp PRIVATE -O2 -G0 -Wall -fno-pic)
+target_compile_options(kirk-lava-lamp PRIVATE -O2 -G0 -Wall -fno-pic -g3)
 target_compile_options(kirk-lava-lamp PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
   $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
