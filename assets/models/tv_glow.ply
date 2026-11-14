@@ -1,0 +1,24 @@
+ply
+format ascii 1.0
+comment kirk-lava-lamp generated
+element vertex 4
+property float x
+property float y
+property float z
+property float nx
+property float ny
+property float nz
+property float s
+property float t
+property uchar red
+property uchar green
+property uchar blue
+element face 2
+property list uchar uint vertex_indices
+end_header
+-0.8052 0.0350 -1.7988 0.0000 1.0000 0.0000 0.0000 1.0000 255 255 255
+1.9283 0.0350 4.4276 0.0000 1.0000 0.0000 1.0000 1.0000 255 255 255
+7.7885 0.0350 1.8549 0.0000 1.0000 0.0000 1.0000 0.0000 255 255 255
+5.0549 0.0350 -4.3715 0.0000 1.0000 0.0000 0.0000 0.0000 255 255 255
+3 0 1 2
+3 0 2 3

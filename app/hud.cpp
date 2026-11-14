@@ -1,0 +1,118 @@
+#include "hud.h"
+#include "kirk_feed.h"
+#include "ui_text.h"
+#include <stdio.h>
+#include <string.h>
+
+static void hex(const uint8_t *p, int n, char *out) {
+  static const char *H = "0123456789ABCDEF";
+  for (int i = 0; i < n; ++i) { out[2 * i] = H[p[i] >> 4]; out[2 * i + 1] = H[p[i] & 15]; }
+  out[2 * n] = 0;
+}
+static M3D_Texture *g_big;   /* identifies the "big" font request from the caller (f1) */
+static void text(M3D_Texture *f, int x, int y, u32 col, const char *str) { uiText(x, y, f == g_big ? UI_BIG : UI_SMALL, col, str); }
+static void textMono(M3D_Texture *f, int x, int y, u32 col, const char *str) { uiTextMono(x, y, f == g_big ? UI_BIG : UI_SMALL, col, str, 2, 5); }
+static void rect(int x, int y, int w, int h, u32 c) { M3D_DrawGradientRect(x, y, w, h, c, c, c, c); }
+
+static const char *kPal[3] = {"ORANGE", "PINK", "AMBER"};
+
+void hudDraw(const HudInfo &h, const Lava &lava, M3D_Texture *f0, M3D_Texture *f1) {
+  const KirkStats *st = kirkFeedStats();
+  KirkRecord cur; bool have = kirkFeedRecent(0, &cur);
+  char b[160], hx[64];
+  g_big = f1;
+
+  M3D_2DMode(1);
+  bool bad = (st->state == KIRK_STATE_FAILED || st->state == KIRK_STATE_IDLE);
+  bool soft = (st->state == KIRK_STATE_DEV_SOFT);
+
+  if (h.mode == 2) {                         /* off: just a status dot */
+    rect(6, 6, 6, 6, bad ? RGBA(255, 40, 40, 255) : (soft ? RGBA(255, 160, 0, 255) : RGBA(60, 255, 90, 255)));
+    uiTextEnd(); M3D_2DMode(0); return;
+  }
+
+  if (h.mode == 1) {                         /* compact: one strip */
+    rect(0, 246, 480, 26, RGBA(0, 0, 0, 170));
+    if (have) { hex(cur.rnd, 20, hx); snprintf(b, sizeof(b), "KIRK %s", hx); } else snprintf(b, sizeof(b), "KIRK waiting...");
+    text(f0, 6, 250, RGBA(130, 255, 150, 255), b);
+    snprintf(b, sizeof(b), "draws %u  %u/s  bubbles %u  %.0f fps", (unsigned)st->drawn, (unsigned)st->perSec, (unsigned)lava.spawned(), h.fps);
+    text(f0, 6, 261, RGBA(200, 200, 200, 255), b);
+    uiTextEnd(); M3D_2DMode(0); return;
+  }
+
+  /* ---- full panel ---- */
+  M3D_DrawGradientRect(0, 186, 480, 86, RGBA(0, 0, 0, 120), RGBA(0, 0, 0, 120), RGBA(0, 0, 0, 215), RGBA(0, 0, 0, 215));
+  M3D_DrawLine(0, 186, RGBA(60, 255, 120, 255), 480, 186, RGBA(255, 150, 40, 255));
+
+  const char *tag = bad ? "KIRK TRNG  *** UNAVAILABLE ***" : (soft ? "SOFTWARE RNG - NOT KIRK (dev build)" : "KIRK HARDWARE TRNG");
+  u32 tagc = bad ? RGBA(255, 70, 70, 255) : (soft ? RGBA(255, 160, 0, 255) : RGBA(120, 255, 160, 255));
+  text(f0, 6, 190, tagc, tag);
+  snprintf(b, sizeof(b), "draw #%u   %u/s   %u us   used %u   %.0f fps",
+           have ? (unsigned)cur.seq : 0u, (unsigned)st->perSec, (unsigned)st->usPerDraw, (unsigned)lava.recordsUsed(), h.fps);
+  text(f0, 6, 200, RGBA(200, 200, 200, 255), b);
+
+  if (have) {
+    hex(cur.rnd, 10, hx);       textMono(f1, 6, 213, RGBA(150, 255, 170, 255), hx);
+    hex(cur.rnd + 10, 10, hx);  textMono(f1, 6, 230, RGBA(150, 255, 170, 255), hx);
+    hex(cur.counter, 8, hx);    snprintf(b, sizeof(b), "CTR %s", hx);
+    text(f0, 6, 245, RGBA(120, 150, 130, 255), b);
+  } else {
+    text(f1, 6, 212, RGBA(255, 190, 90, 255), "WAITING FOR KIRK");
+  }
+
+  /* 160-bit matrix of the live record */
+  const int gx = 346, gy = 208, cs = 6;
+  text(f0, gx, 196, RGBA(120, 255, 160, 255), "160 BITS");
+  rect(gx - 2, gy - 2, 20 * cs + 3, 8 * cs + 3, RGBA(10, 30, 16, 220));
+  if (have) {
+    for (int by = 0; by < 20; ++by)
+      for (int bit = 0; bit < 8; ++bit) {
+        bool on = (cur.rnd[by] >> (7 - bit)) & 1;
+        if (on) rect(gx + by * cs, gy + bit * cs, cs - 1, cs - 1, RGBA(120, 255, 150, 255));
+      }
+  }
+
+  /* latest bubble: seed record and what it decoded to */
+  const SpawnInfo &s = lava.last();
+  if (s.valid) {
+    u32 hot = lava.flash() > 0.01f ? RGBA(255, 255, 255, 255) : RGBA(255, 190, 90, 255);
+    hex(s.rnd, 13, hx);
+    snprintf(b, sizeof(b), "BUBBLE #%u <- draw %u", (unsigned)s.serial, (unsigned)s.recSeq);
+    text(f0, 6, 255, hot, b);
+    snprintf(b, sizeof(b), "%s r%.2f T%.2f x%+.2f z%+.2f", kPal[s.pal % 3], s.r, s.T0, s.x, s.z);
+    text(f0, 168, 255, RGBA(255, 190, 90, 255), b);
+    snprintf(b, sizeof(b), "seed %s", hx);
+    text(f0, 168, 263, RGBA(190, 140, 70, 255), b);
+  } else {
+    text(f0, 6, 255, RGBA(255, 190, 90, 255), "no bubble yet");
+  }
+  snprintf(b, sizeof(b), "bubbles %u/%d", (unsigned)lava.spawned(), LAVA_MAX_BLOBS);
+  text(f0, 346, 262, RGBA(200, 200, 200, 255), b);
+
+  /* scrolling stream of recent records, top right */
+  rect(340, 4, 138, 60, RGBA(0, 0, 0, 110));
+  text(f0, 344, 6, RGBA(120, 255, 160, 255), "KIRK STREAM");
+  for (int i = 0; i < 6; ++i) {
+    KirkRecord r;
+    if (!kirkFeedRecent(i, &r)) break;
+    hex(r.rnd, 6, hx);
+    snprintf(b, sizeof(b), "%05u %s", (unsigned)(r.seq % 100000), hx);
+    int a = 255 - i * 36;
+    text(f0, 344, 16 + i * 8, RGBA(120, 255, 160, a), b);
+  }
+
+  /* lamp-heat bar + on-screen controls (fades out) */
+  if (h.helpTimer > 0.f) {
+    int a = h.helpTimer > 1.f ? 190 : (int)(190 * h.helpTimer);
+    rect(0, 0, 330, 44, RGBA(0, 0, 0, a / 2));
+    text(f0, 4, 3, RGBA(255, 255, 255, a + 65 > 255 ? 255 : a + 65), "STICK/DPAD orbit  L/R tilt  UP/DN zoom");
+    text(f0, 4, 13, RGBA(255, 255, 255, a + 65 > 255 ? 255 : a + 65), "X ceiling  [] floor lamp  /\\ TV  O lava lamp");
+    text(f0, 4, 23, RGBA(255, 255, 255, a + 65 > 255 ? 255 : a + 65), "SELECT hud mode   START quit");
+  }
+  const RoomState &r = *h.room;
+  snprintf(b, sizeof(b), "ceil %s  floor %s  tv %s  lava %s %d%%", r.ceiling ? "ON" : "off", r.floorLamp ? "ON" : "off",
+           r.tv ? "ON" : "off", r.lava ? "ON" : "off", (int)(lava.heat() * 100));
+  text(f0, 4, 34, RGBA(255, 200, 120, 255), b);
+  uiTextEnd();
+  M3D_2DMode(0);
+}
