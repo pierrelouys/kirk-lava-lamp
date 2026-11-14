@@ -2,9 +2,6 @@
 #include "assets_manifest.h"
 #include "config.h"
 #include "psp-log.h"
-#include "diag.h"
-#include "assets_bounds.h"
-#include <math.h>
 #include <pspkernel.h>
 #include <pspgu.h>
 #include <stdio.h>
@@ -57,30 +54,12 @@ static const ModelDef kModel[M_COUNT] = {
 };
 static M3D_Model *g_m[M_COUNT];
 
-static float g_bmin[M_COUNT][3], g_bmax[M_COUNT][3];
-static int   g_tris[M_COUNT];
-static int   g_stDrawn, g_stCulled, g_stTris, g_stLights;
-
-static void lookupBounds(int i, const char *name) {
-  for (unsigned k = 0; k < sizeof(kBounds) / sizeof(kBounds[0]); ++k)
-    if (!strcmp(kBounds[k].name, name)) {
-      for (int a = 0; a < 3; ++a) { g_bmin[i][a] = kBounds[k].mn[a]; g_bmax[i][a] = kBounds[k].mx[a]; }
-      g_tris[i] = kBounds[k].tris; return;
-    }
-  for (int a = 0; a < 3; ++a) { g_bmin[i][a] = -1e4f; g_bmax[i][a] = 1e4f; }   /* unknown: never cull */
-  g_tris[i] = 0;
-}
-
 static bool fileExists(const char *p) {
   SceUID fd = sceIoOpen(p, PSP_O_RDONLY, 0);
   if (fd < 0) return false;
   sceIoClose(fd); return true;
 }
 
-int Scene::statDrawn() const { return g_stDrawn; }
-int Scene::statCulled() const { return g_stCulled; }
-int Scene::statTris() const { return g_stTris; }
-int Scene::statLights() const { return g_stLights; }
 int Scene::totalAssets() const { return T_COUNT + M_COUNT; }
 M3D_Texture *Scene::waxTexture(int i) const { return g_tex[T_WAX0 + i]; }
 M3D_Model *Scene::sphere() const { return g_m[M_BLOB]; }
@@ -103,7 +82,6 @@ bool Scene::load(void (*progress)(const char *, int, int), char *err, int errLen
     g_m[i] = M3D_LoadModelPLY(path, 0, COLOR_5650);
     if (!g_m[i]) { snprintf(err, errLen, "BAD MODEL %s", path); return false; }
     M3D_ModelSetTexture(g_m[i], 0, 0, g_tex[kModel[i].tex]);
-    lookupBounds(i, kModel[i].file);
     pspLogWrite("LOAD: model %s", path);
     if (progress) progress(kModel[i].file, ++step, total);
   }
@@ -142,153 +120,63 @@ void Scene::configureLights(const RoomState &s) {
   M3D_LightSet(L_LAVA, M3D_LIGHT_POINTLIGHT, RGBA(255, 112, 36, 255), RGBA(120, 50, 20, 255), RGBA(44, 16, 4, 255));
 }
 
-/* ---- per-frame state ---- */
-struct Frustum { float n[4][3]; float d[4]; };
-static Frustum g_fr;
-static unsigned g_lightCur = 0;            /* currently enabled light bits */
-static float g_lpos[4][3];
-static const float kRange[4] = {1e9f, 11.0f, 9.0f, 8.5f};   /* beyond this the falloff makes a light irrelevant */
-static unsigned g_lightOn;                 /* which lights the room state allows this frame */
-
-static inline float dot3(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-static inline void norm3(float *v) { float l = sqrtf(dot3(v, v)); if (l > 1e-6f) { v[0] /= l; v[1] /= l; v[2] /= l; } }
-
-static void buildFrustum(const float eye[3], const float tgt[3]) {
-  float f[3] = { tgt[0] - eye[0], tgt[1] - eye[1], tgt[2] - eye[2] }; norm3(f);
-  float up[3] = { 0, 1, 0 };
-  float r[3] = { f[1] * up[2] - f[2] * up[1], f[2] * up[0] - f[0] * up[2], f[0] * up[1] - f[1] * up[0] }; norm3(r);
-  float u[3] = { r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0] };
-  const float tv = tanf(0.5f * 42.0f * 3.14159265f / 180.0f) * 1.10f;   /* vertical half-angle (with slack) */
-  const float th = tv * (480.0f / 272.0f);
-  for (int k = 0; k < 3; ++k) {
-    g_fr.n[0][k] = r[k] + f[k] * th;     /* left  */
-    g_fr.n[1][k] = -r[k] + f[k] * th;    /* right */
-    g_fr.n[2][k] = u[k] + f[k] * tv;     /* bottom */
-    g_fr.n[3][k] = -u[k] + f[k] * tv;    /* top */
-  }
-  for (int i = 0; i < 4; ++i) { norm3(g_fr.n[i]); g_fr.d[i] = -dot3(g_fr.n[i], eye); }
-}
-
-static bool visible(int id) {
-  const float *mn = g_bmin[id], *mx = g_bmax[id];
-  float c[3] = { (mn[0] + mx[0]) * 0.5f, (mn[1] + mx[1]) * 0.5f, (mn[2] + mx[2]) * 0.5f };
-  float e[3] = { (mx[0] - mn[0]) * 0.5f, (mx[1] - mn[1]) * 0.5f, (mx[2] - mn[2]) * 0.5f };
-  for (int i = 0; i < 4; ++i) {
-    float dist = dot3(g_fr.n[i], c) + g_fr.d[i];
-    float rad = fabsf(g_fr.n[i][0]) * e[0] + fabsf(g_fr.n[i][1]) * e[1] + fabsf(g_fr.n[i][2]) * e[2];
-    if (dist + rad < 0.f) return false;
-  }
-  return true;
-}
-
-static void setLights(unsigned want) {
-  for (int i = 0; i < 4; ++i) {
-    unsigned b = 1u << i;
-    if ((want & b) && !(g_lightCur & b)) M3D_LightEnable(i);
-    else if (!(want & b) && (g_lightCur & b)) M3D_LightDisable(i);
-  }
-  g_lightCur = want;
-}
-
-static unsigned lightsFor(int id) {
-  if (diagOn(DIAG_NOLIGHTS)) return 0;
-  if (diagOn(DIAG_NOCULL)) return g_lightOn;
-  const float *mn = g_bmin[id], *mx = g_bmax[id];
-  float c[3] = { (mn[0] + mx[0]) * 0.5f, (mn[1] + mx[1]) * 0.5f, (mn[2] + mx[2]) * 0.5f };
-  float rad = 0.5f * sqrtf((mx[0] - mn[0]) * (mx[0] - mn[0]) + (mx[1] - mn[1]) * (mx[1] - mn[1]) + (mx[2] - mn[2]) * (mx[2] - mn[2]));
-  unsigned m = 0;
-  for (int i = 0; i < 4; ++i) {
-    if (!(g_lightOn & (1u << i))) continue;
-    float d[3] = { c[0] - g_lpos[i][0], c[1] - g_lpos[i][1], c[2] - g_lpos[i][2] };
-    if (i == L_FLOOR && !(g_lightOn & 0x100)) { m |= 1u << i; continue; }      /* moonlight is directional: no range */
-    if (sqrtf(dot3(d, d)) - rad < kRange[i]) m |= 1u << i;
-  }
-  return m;
-}
-
-static void drawLit(int id) {
-  if (!diagOn(DIAG_NOCULL) && !visible(id)) { g_stCulled++; return; }
-  diagDetail(id);
-  unsigned m = lightsFor(id); setLights(m);
-  g_stDrawn++; g_stTris += g_tris[id]; g_stLights += __builtin_popcount(m);
-  M3D_ModelRender(g_m[id], 0);
-}
-static void drawUnlit(int id, int mode) {
-  if (!diagOn(DIAG_NOCULL) && !visible(id)) { g_stCulled++; return; }
-  diagDetail(id);
-  g_stDrawn++; g_stTris += g_tris[id];
-  M3D_ModelRender(g_m[id], mode);
-}
-
-static void lightPositions(const RoomState &s) {
-  g_lpos[L_CEIL][0] = PENDANT_X; g_lpos[L_CEIL][1] = PENDANT_Y + 0.2f; g_lpos[L_CEIL][2] = PENDANT_Z;
-  if (s.floorLamp) { g_lpos[L_FLOOR][0] = FLOORLAMP_X; g_lpos[L_FLOOR][1] = FLOORLAMP_Y; g_lpos[L_FLOOR][2] = FLOORLAMP_Z; }
-  else             { g_lpos[L_FLOOR][0] = 1.0f; g_lpos[L_FLOOR][1] = 0.5f; g_lpos[L_FLOOR][2] = 0.2f; }
-  g_lpos[L_TV][0] = TV_X; g_lpos[L_TV][1] = TV_LIGHT_Y; g_lpos[L_TV][2] = TV_Z;
-  g_lpos[L_LAVA][0] = LAMP_X; g_lpos[L_LAVA][1] = GLASS_Y0 + GLASS_H * 0.5f; g_lpos[L_LAVA][2] = LAMP_Z + 1.2f;
-  for (int i = 0; i < 4; ++i) M3D_LightSetPosition(i, g_lpos[i][0], g_lpos[i][1], g_lpos[i][2]);
+static void lightsOn(const RoomState &s) {
+  M3D_LightSetPosition(L_CEIL, PENDANT_X, PENDANT_Y + 0.2f, PENDANT_Z);
+  if (s.floorLamp) M3D_LightSetPosition(L_FLOOR, FLOORLAMP_X, FLOORLAMP_Y, FLOORLAMP_Z);
+  else             M3D_LightSetPosition(L_FLOOR, 1.0f, 0.5f, 0.2f);       /* direction (from the window) */
+  M3D_LightSetPosition(L_TV, TV_X, TV_LIGHT_Y, TV_Z);
+  M3D_LightSetPosition(L_LAVA, LAMP_X, GLASS_Y0 + GLASS_H * 0.5f, LAMP_Z + 1.2f);
+  M3D_LightEnable(L_FLOOR);
+  if (s.ceiling) M3D_LightEnable(L_CEIL);
+  if (s.tv)      M3D_LightEnable(L_TV);
+  if (s.lava)    M3D_LightEnable(L_LAVA);
 #ifndef KIRK_LAVA_NO_LIGHT_ATT
-  for (int i = 0; i < 4; ++i) sceGuLightAtt(i, 1.0f, 0.0f, kAtt[i]);   /* distance falloff (independent of enable) */
+  /* distance falloff so each lamp only lights its own corner of the room */
+  if (s.ceiling) sceGuLightAtt(L_CEIL, 1.0f, 0.0f, kAtt[L_CEIL]);
+  if (s.floorLamp) sceGuLightAtt(L_FLOOR, 1.0f, 0.0f, kAtt[L_FLOOR]);
+  if (s.tv)      sceGuLightAtt(L_TV, 1.0f, 0.0f, kAtt[L_TV]);
+  if (s.lava)    sceGuLightAtt(L_LAVA, 1.0f, 0.0f, kAtt[L_LAVA]);
 #endif
-  g_lightOn = 1u << L_FLOOR;                                 /* moonlight / floor lamp is always on */
-  if (s.floorLamp) g_lightOn |= 0x100;                       /* marks "floor light is a point light" */
-  if (s.ceiling) g_lightOn |= 1u << L_CEIL;
-  if (s.tv)      g_lightOn |= 1u << L_TV;
-  if (s.lava)    g_lightOn |= 1u << L_LAVA;
+}
+static void lightsOff() {
+  for (int i = 0; i < 4; ++i) M3D_LightDisable(i);
 }
 
-void Scene::render(M3D_Camera *cam, Lava &lava, const RoomState &s, const float eye[3], const float tgt[3]) {
-  g_stDrawn = g_stCulled = g_stTris = g_stLights = 0;
-  DIAG_STAGE("scene.camera");
+void Scene::render(M3D_Camera *cam, Lava &lava, const RoomState &s) {
   M3D_CameraSet(cam);
-  buildFrustum(eye, tgt);
-  DIAG_STAGE("scene.lights");
-  lightPositions(s);
-  g_lightCur = 0;
-  for (int i = 0; i < 4; ++i) M3D_LightDisable(i);
-
-  DIAG_STAGE("scene.solid");
+  lightsOn(s);
   static const int solid[] = {
     M_FLOOR, M_WALL_BACK, M_WALL_LEFT, M_WALL_RIGHT, M_WALL_FRONT, M_CEILING, M_TRIM, M_PENDANT_FIX,
-    M_CREDENZA, M_RUG, M_COUCH, M_COUCH_LEGS, M_PILLOWS,
-    M_COFFEE_TABLE, M_COFFEE_MISC, M_COFFEE_CERAMIC, M_TV_CABINET, M_TV_BEZEL, M_TV_GRILLE,
-    M_FL_STAND, M_BOOKSHELF, M_BOOKS, M_ART, M_ART_FRAMES, M_WINDOW_FRAME, M_CURTAINS,
+    M_CREDENZA, M_CREDENZA_PULLS, M_LAMP_BASE, M_LAMP_CAP, M_RUG, M_COUCH, M_COUCH_LEGS, M_PILLOWS,
+    M_COFFEE_TABLE, M_COFFEE_MISC, M_COFFEE_CERAMIC, M_TV_CABINET, M_TV_BEZEL, M_TV_GRILLE, M_TV_KNOBS,
+    M_TV_ANTENNA, M_FL_STAND, M_BOOKSHELF, M_BOOKS, M_ART, M_ART_FRAMES, M_WINDOW_FRAME, M_CURTAINS,
     M_PLANT_POT, M_PLANT_LEAVES
   };
-  for (unsigned i = 0; i < sizeof(solid) / sizeof(solid[0]); ++i) drawLit(solid[i]);
-  if (!diagOn(DIAG_NOENV)) {
-    DIAG_STAGE("scene.env");
-    static const int shiny[] = { M_CREDENZA_PULLS, M_LAMP_BASE, M_LAMP_CAP, M_TV_KNOBS, M_TV_ANTENNA };
-    for (unsigned i = 0; i < sizeof(shiny) / sizeof(shiny[0]); ++i) drawLit(shiny[i]);
-  }
+  for (unsigned i = 0; i < sizeof(solid) / sizeof(solid[0]); ++i) M3D_ModelRender(g_m[solid[i]], 0);
 
-  DIAG_STAGE("scene.emissive");
+  /* emissive things switch between "lit by the room" (off) and "full bright" (on) */
   M3D_ModelSetLighting(g_m[M_PENDANT_GLOBE], 0, s.ceiling ? 0 : 1);
-  if (s.ceiling) { setLights(0); drawUnlit(M_PENDANT_GLOBE, 0); } else drawLit(M_PENDANT_GLOBE);
+  M3D_ModelRender(g_m[M_PENDANT_GLOBE], 0);
   M3D_ModelSetLighting(g_m[M_FL_SHADE], 0, s.floorLamp ? 0 : 1);
-  if (s.floorLamp) { setLights(0); drawUnlit(M_FL_SHADE, 0); } else drawLit(M_FL_SHADE);
-  setLights(0);
-  drawUnlit(M_WINDOW_GLASS, 0);
-  if (s.tv) { if (!diagOn(DIAG_NOTVANIM)) drawUnlit(M_TV_SCREEN, 0); }
-  else { M3D_ModelSetLighting(g_m[M_TV_SCREEN_OFF], 0, 0); drawUnlit(M_TV_SCREEN_OFF, 0); }
+  M3D_ModelRender(g_m[M_FL_SHADE], 0);
+  M3D_ModelRender(g_m[M_WINDOW_GLASS], 0);
+  if (s.tv) M3D_ModelRender(g_m[M_TV_SCREEN], 0);
+  else { M3D_ModelSetLighting(g_m[M_TV_SCREEN_OFF], 0, 0); M3D_ModelRender(g_m[M_TV_SCREEN_OFF], 0); }
 
-  if (!diagOn(DIAG_NOBLOBS)) {
-    bool hot = lava.heat() > 0.35f;
-    if (!hot) { /* cold wax is lit by the room */ setLights(lightsFor(M_LAMP_GLASS)); }
-    else setLights(0);
-    lava.renderOpaque(!hot);
-  }
-  setLights(0);
-  for (int i = 0; i < 4; ++i) M3D_LightDisable(i);
-  g_lightCur = 0;
+  /* the stars of the show: wax inside the lamp (opaque), then translucent layers */
+  bool hot = lava.heat() > 0.35f;
+  lava.renderOpaque(!hot);
+  lightsOff();
 
-  if (!diagOn(DIAG_NOTRANSLUCENT)) {
-    DIAG_STAGE("scene.translucent");
-    if (s.lava && lava.heat() > 0.15f) { drawUnlit(M_LAMP_WALLGLOW, 2); drawUnlit(M_LAMP_POOL, 2); }
-    if (s.tv) drawUnlit(M_TV_GLOW, 2);
-    drawUnlit(M_LAMP_LIQUID, 2);
-    if (s.lava) { drawUnlit(M_LAMP_BULB, 2); drawUnlit(M_LAMP_HALO, 2); }
-    drawUnlit(M_LAMP_GLASS, 2);
+  if (s.lava) {
+    float h = lava.heat();
+    if (h > 0.15f) {
+      M3D_ModelRender(g_m[M_LAMP_WALLGLOW], 2);
+      M3D_ModelRender(g_m[M_LAMP_POOL], 2);
+    }
   }
-  DIAG_STAGE("scene.done");
+  if (s.tv) M3D_ModelRender(g_m[M_TV_GLOW], 2);
+  M3D_ModelRender(g_m[M_LAMP_LIQUID], 2);
+  if (s.lava) { M3D_ModelRender(g_m[M_LAMP_BULB], 2); M3D_ModelRender(g_m[M_LAMP_HALO], 2); }
+  M3D_ModelRender(g_m[M_LAMP_GLASS], 2);
 }

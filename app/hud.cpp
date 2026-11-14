@@ -1,6 +1,5 @@
 #include "hud.h"
 #include "kirk_feed.h"
-#include "ui_text.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -9,9 +8,10 @@ static void hex(const uint8_t *p, int n, char *out) {
   for (int i = 0; i < n; ++i) { out[2 * i] = H[p[i] >> 4]; out[2 * i + 1] = H[p[i] & 15]; }
   out[2 * n] = 0;
 }
-static M3D_Texture *g_big;   /* identifies the "big" font request from the caller (f1) */
-static void text(M3D_Texture *f, int x, int y, u32 col, const char *str) { uiText(x, y, f == g_big ? UI_BIG : UI_SMALL, col, str); }
-static void textMono(M3D_Texture *f, int x, int y, u32 col, const char *str) { uiTextMono(x, y, f == g_big ? UI_BIG : UI_SMALL, col, str, 2, 5); }
+static void text(M3D_Texture *f, int x, int y, u32 col, const char *s) {
+  char buf[200]; strncpy(buf, s, sizeof(buf) - 1); buf[sizeof(buf) - 1] = 0;
+  M3D_Print(f, x, y, col, 0, 0, 0, buf);
+}
 static void rect(int x, int y, int w, int h, u32 c) { M3D_DrawGradientRect(x, y, w, h, c, c, c, c); }
 
 static const char *kPal[3] = {"ORANGE", "PINK", "AMBER"};
@@ -20,7 +20,6 @@ void hudDraw(const HudInfo &h, const Lava &lava, M3D_Texture *f0, M3D_Texture *f
   const KirkStats *st = kirkFeedStats();
   KirkRecord cur; bool have = kirkFeedRecent(0, &cur);
   char b[160], hx[64];
-  g_big = f1;
 
   M3D_2DMode(1);
   bool bad = (st->state == KIRK_STATE_FAILED || st->state == KIRK_STATE_IDLE);
@@ -28,7 +27,7 @@ void hudDraw(const HudInfo &h, const Lava &lava, M3D_Texture *f0, M3D_Texture *f
 
   if (h.mode == 2) {                         /* off: just a status dot */
     rect(6, 6, 6, 6, bad ? RGBA(255, 40, 40, 255) : (soft ? RGBA(255, 160, 0, 255) : RGBA(60, 255, 90, 255)));
-    uiTextEnd(); M3D_2DMode(0); return;
+    M3D_2DMode(0); return;
   }
 
   if (h.mode == 1) {                         /* compact: one strip */
@@ -37,7 +36,7 @@ void hudDraw(const HudInfo &h, const Lava &lava, M3D_Texture *f0, M3D_Texture *f
     text(f0, 6, 250, RGBA(130, 255, 150, 255), b);
     snprintf(b, sizeof(b), "draws %u  %u/s  bubbles %u  %.0f fps", (unsigned)st->drawn, (unsigned)st->perSec, (unsigned)lava.spawned(), h.fps);
     text(f0, 6, 261, RGBA(200, 200, 200, 255), b);
-    uiTextEnd(); M3D_2DMode(0); return;
+    M3D_2DMode(0); return;
   }
 
   /* ---- full panel ---- */
@@ -52,8 +51,8 @@ void hudDraw(const HudInfo &h, const Lava &lava, M3D_Texture *f0, M3D_Texture *f
   text(f0, 6, 200, RGBA(200, 200, 200, 255), b);
 
   if (have) {
-    hex(cur.rnd, 10, hx);       textMono(f1, 6, 213, RGBA(150, 255, 170, 255), hx);
-    hex(cur.rnd + 10, 10, hx);  textMono(f1, 6, 230, RGBA(150, 255, 170, 255), hx);
+    hex(cur.rnd, 10, hx);       text(f1, 6, 212, RGBA(150, 255, 170, 255), hx);
+    hex(cur.rnd + 10, 10, hx);  text(f1, 6, 228, RGBA(150, 255, 170, 255), hx);
     hex(cur.counter, 8, hx);    snprintf(b, sizeof(b), "CTR %s", hx);
     text(f0, 6, 245, RGBA(120, 150, 130, 255), b);
   } else {
@@ -113,6 +112,5 @@ void hudDraw(const HudInfo &h, const Lava &lava, M3D_Texture *f0, M3D_Texture *f
   snprintf(b, sizeof(b), "ceil %s  floor %s  tv %s  lava %s %d%%", r.ceiling ? "ON" : "off", r.floorLamp ? "ON" : "off",
            r.tv ? "ON" : "off", r.lava ? "ON" : "off", (int)(lava.heat() * 100));
   text(f0, 4, 34, RGBA(255, 200, 120, 255), b);
-  uiTextEnd();
   M3D_2DMode(0);
 }

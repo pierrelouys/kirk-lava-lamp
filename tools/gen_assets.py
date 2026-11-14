@@ -44,7 +44,6 @@ TV_POS = (7.2, -1.6)
 TV_FACE = (-1.0, 2.0)      # point the TV looks at (x, z)
 
 rng = np.random.default_rng(1977)
-BOUNDS = {}
 FLIP = False
 FLIP_V = True      # PLY t = 1 - v (Blender convention; the M3D samples are exported that way)
 
@@ -115,9 +114,6 @@ class Mesh:
         return self
 
     def save(self, name):
-        if self.v:
-            P = np.array([v[0:3] for v in self.v])
-            BOUNDS[name] = (P.min(axis=0), P.max(axis=0), len(self.f))
         path = os.path.join(OUT_MODELS, name + ".ply")
         faces = self.f
         if FLIP:
@@ -317,13 +313,8 @@ def grid_quad(p0, p1, p2, p3, nx, ny, n, col=(255, 255, 255), cell_uv=True, uvre
 # ----------------------------------------------------------------------------
 # Textures (procedural)
 # ----------------------------------------------------------------------------
-DOWNSCALE = {"floor": 128, "walnut": 128, "rug": 128}
-
 def save_tex(name, arr, alpha=None):
     arr = np.clip(arr, 0, 255).astype(np.uint8)
-    if name in DOWNSCALE and alpha is None:
-        n = DOWNSCALE[name]
-        arr = np.asarray(Image.fromarray(arr, "RGB").resize((n, n), Image.LANCZOS))
     if alpha is not None:
         rgba = np.dstack([arr, np.clip(alpha, 0, 255).astype(np.uint8)])
         Image.fromarray(rgba, "RGBA").save(os.path.join(OUT_TEX, name + ".png"))
@@ -673,7 +664,7 @@ def build_pendant():
     m = Mesh()
     m.merge(cylinder(0.02, 0.9, 6).xform(T(0, RH - 0.9, -1.0)))
     m.merge(lathe([(0, 0), (0.28, 0), (0.28, 0.04), (0.10, 0.16), (0.10, 0.3), (0, 0.3)], 14).xform(T(0, RH - 0.3, -1.0)))
-    return m, sphere(0.55, 14, 10).xform(T(0, RH - 1.35, -1.0))
+    return m, sphere(0.55, 18, 12).xform(T(0, RH - 1.35, -1.0))
 
 
 # ---- credenza -----------------------------------------------------------------
@@ -707,11 +698,11 @@ def build_lamp():
     base_prof = [(0, 0), (0.86, 0), (0.86, 0.0), (0.88, 0.04), (0.88, 0.07), (0.84, 0.10), (0.80, 0.14), (0.80, 0.32),
                  (0.84, 0.35), (0.84, 0.38), (0.78, 0.41), (0.68, 0.44), (0.66, BASE_H - 0.02), (GLASS_R + 0.02, BASE_H - 0.02),
                  (GLASS_R + 0.02, BASE_H), (0, BASE_H)]
-    base = lathe(base_prof, 24).xform(T(ox, oy, oz))
+    base = lathe(base_prof, 32).xform(T(ox, oy, oz))
     capy = oy + BASE_H + GLASS_H
     cap_prof = [(GLASS_R + 0.02, 0), (GLASS_R + 0.02, 0), (GLASS_R + 0.10, 0.02), (GLASS_R + 0.10, 0.12), (GLASS_R + 0.06, 0.16),
                 (GLASS_R + 0.06, 0.20), (GLASS_R - 0.06, 0.28), (0.30, CAP_H - 0.02), (0.12, CAP_H), (0.12, CAP_H + 0.07), (0.0, CAP_H + 0.10)]
-    cap = lathe(cap_prof, 24).xform(T(ox, capy, oz))
+    cap = lathe(cap_prof, 32).xform(T(ox, capy, oz))
     gy = oy + BASE_H
     glass = cylinder(GLASS_R, GLASS_H, 32, caps=False).xform(T(ox, gy, oz))
     liquid = cylinder(GLASS_R - 0.03, GLASS_H - 0.04, 28, caps=False).xform(T(ox, gy + 0.02, oz))
@@ -730,18 +721,18 @@ def build_couch():
     W, D = 6.4, 2.6
     armW = 0.72
     # base platform
-    fab.merge(superellipsoid(W, 0.56, D, 0.18, 0.12, 16, 8).xform(T(0, 0.64, 0)))
+    fab.merge(superellipsoid(W, 0.56, D, 0.18, 0.12, 24, 10).xform(T(0, 0.64, 0)))
     # backrest body
-    fab.merge(superellipsoid(W - 0.1, 1.55, 0.7, 0.22, 0.22, 16, 8).xform(T(0, 1.55, -D / 2 + 0.38)))
+    fab.merge(superellipsoid(W - 0.1, 1.55, 0.7, 0.22, 0.22, 24, 10).xform(T(0, 1.55, -D / 2 + 0.38)))
     # arms
     for sx in (-1, 1):
-        fab.merge(superellipsoid(armW, 1.25, D, 0.28, 0.3, 12, 8).xform(T(sx * (W / 2 - armW / 2), 1.12, 0)))
+        fab.merge(superellipsoid(armW, 1.25, D, 0.28, 0.3, 14, 10).xform(T(sx * (W / 2 - armW / 2), 1.12, 0)))
     # seat + back cushions
     cw = (W - 2 * armW) / 3 - 0.03
     for i in range(3):
         cx = (i - 1) * (cw + 0.03)
-        fab.merge(superellipsoid(cw, 0.62, 1.85, 0.3, 0.22, 12, 8).xform(T(cx, 1.17, 0.28)))
-        bc = superellipsoid(cw, 1.2, 0.62, 0.24, 0.26, 12, 8)
+        fab.merge(superellipsoid(cw, 0.62, 1.85, 0.3, 0.22, 16, 10).xform(T(cx, 1.17, 0.28)))
+        bc = superellipsoid(cw, 1.2, 0.62, 0.24, 0.26, 16, 10)
         fab.merge(bc.xform(RX(-13)).xform(T(cx, 1.92, -0.62)))
     # tapered wooden legs
     for sx in (-1, 1):
@@ -750,7 +741,7 @@ def build_couch():
     # throw pillows
     quad_uv = [(0, 0, 0.5, 0.5), (0.5, 0, 1, 0.5), (0, 0.5, 0.5, 1), (0.5, 0.5, 1, 1)]
     for k, (px, py, pz, ry, rx, rz) in enumerate(((-2.1, 1.78, 0.08, 20, -16, 0), (2.0, 1.78, 0.02, -25, -16, 4), (-0.1, 1.85, -0.05, 4, -20, 12))):
-        p = superellipsoid(0.85, 0.85, 0.3, 0.45, 0.3, 10, 6).uv_remap(*quad_uv[k])
+        p = superellipsoid(0.85, 0.85, 0.3, 0.45, 0.3, 14, 8).uv_remap(*quad_uv[k])
         pill.merge(p.xform(RZ(rz)).xform(RX(rx)).xform(RY(ry)).xform(T(px, py, pz)))
     # place: couch faces +X against left wall
     M = T(-7.0, 0, -2.2) @ RY(90)
@@ -774,7 +765,7 @@ def build_coffee_table():
 
 def build_rug():
     cx, cz, R = -2.6, -2.6, 5.2
-    nr, na = 6, 32
+    nr, na = 10, 48
     def f(u, v):
         a = u * 2 * math.pi; r = v * R
         yy = 0.025 + 0.012 * math.sin(a * 17 + r * 9) * (1 if v < 0.97 else 0)
@@ -936,8 +927,8 @@ def build_plant():
 
 
 def build_blob_models():
-    sph = sphere(1.0, 12, 8)
-    dm = dome(1.0, 20, 4)
+    sph = sphere(1.0, 16, 10)
+    dm = dome(1.0, 28, 7)
     return sph, dm
 
 
@@ -994,14 +985,6 @@ def main():
         fh.write("#define PENDANT_Y %.3ff\n#define PENDANT_X 0.0f\n#define PENDANT_Z -1.0f\n" % (RH - 1.35))
         fh.write("#define TV_X %.3ff\n#define TV_Z %.3ff\n#define TV_LIGHT_Y 2.9f\n" % (TV_POS[0] - 0.9, TV_POS[1] + 0.2))
         fh.write("#define FLOORLAMP_X -7.7f\n#define FLOORLAMP_Z 2.3f\n#define FLOORLAMP_Y 4.5f\n")
-    with open(os.path.join(ROOT, "app", "assets_bounds.h"), "w", newline="\n") as fh:
-        fh.write("/* GENERATED by tools/gen_assets.py - world-space AABB of every static model */\n#pragma once\n")
-        fh.write("struct ModelBounds { const char *name; float mn[3], mx[3]; int tris; };\n")
-        fh.write("static const ModelBounds kBounds[] = {\n")
-        for k in sorted(BOUNDS):
-            a, b, nt = BOUNDS[k]
-            fh.write('  {"%s", {%.3ff, %.3ff, %.3ff}, {%.3ff, %.3ff, %.3ff}, %d},\n' % (k, a[0], a[1], a[2], b[0], b[1], b[2], nt))
-        fh.write("};\n")
     # app icon
     icon = Image.new("RGB", (144, 80), (36, 22, 14)); d = ImageDraw.Draw(icon)
     for i in range(80): d.line([(0, i), (144, i)], fill=(40 + i // 3, 24 + i // 5, 14))

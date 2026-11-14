@@ -57,36 +57,6 @@ Windows: `.\scripts\build-and-push.ps1` (runs the script in WSL), `.\scripts\psp
 The log records load steps, KIRK statistics every 2 s and every bubble with its source draw number.
 Standalone: copy `dist/memstick/PSP/GAME/KIRK-LAVA-LAMP` to the Memory Stick (needs custom firmware, as kirk-rng).
 
-## Quick build + run loop (tools/psplink)
-Modelled on the NHPSP `run.sh`: resolves PSPDEV, incremental build (always `nproc` jobs), stages `dist/psplink-kirk-lava-lamp/`
-(= `host0:/`: PRX, `kcall.prx`, `assets/`, ELF, `probe.txt`), starts `usbhostfs_pc`, waits for PSPLink, `ldstart`s the PRX and follows
-`kirk-lava-lamp.log` (EXCEPTION/WATCHDOG lines in red). On WSL2 it attaches the PSP through usbipd-win like before.
-```sh
-tools/psplink/run.sh                       # build + stage + run
-tools/psplink/run.sh --build-only          # build + stage only
-tools/psplink/run.sh --clean               # wipe build-psplink first
-tools/psplink/launch.sh                    # JUST RUN the already built app (re-stages assets + probe.txt, no compiling)
-tools/psplink/run.sh --mask 0x02 --blobs 6 # (also on launch.sh) write a one-off probe.txt for bisecting
-tools/psplink/addr2line.sh 0x1a2b4         # map the offset printed in an EXC log line to a source line
-```
-PowerShell: `.\tools\psplink\run.ps1` (`-BuildOnly -Clean -Mask 0x02 -Blobs 6 -M3DFont`) and `.\tools\psplink\launch.ps1`.
-The older `scripts/` folder (build-and-push.sh/.ps1, psplink-shell.ps1, attach-psp-wsl.ps1) is unchanged and still works.
-
-## Diagnostics (crash / freeze hunting)
-Everything goes to `kirk-lava-lamp.log` (unbuffered, so the last line is the last thing that happened):
-* `EXCEPTION` block (only if built with `-DKIRK_LAVA_EXC_HANDLER=ON` / `run.sh --exc-handler`; off by default because it does not link on every SDK; PSPLink prints crash registers itself): exception code, EPC/RA/SP, bad address, all registers, the module's `text_addr` and the offset to feed to
-  `psp-addr2line -e build-psplink/kirk-lava-lamp <offset>`, plus the breadcrumb (`stage`, `detail`; detail = model index while drawing,
-  1000+n = wax blob n, 1100 = pool).
-* `WATCHDOG` block when no frame completes for ~1.5 s: breadcrumb, state/wait-object of the main and feed threads, KIRK counters, free memory.
-* Every 2 s: `STAT` (KIRK counters), `TIME` (CPU ms per phase, models drawn/culled, triangles, light slots, free memory), `CAM`.
-* `probe.txt` (see `probe.txt.example`) switches subsystems off without rebuilding, for bisecting. Typical order: `mask=0x01` (no KIRK thread),
-  `mask=0x02` (no blobs), `blobs=6`, `mask=0x04`, `mask=0x20`, `mask=0x08`, `font=m3d`.
-  `scripts/build-and-push.sh` copies `probe.txt` next to the PRX if it exists.
-
-Changes made while chasing the crash (both logs ended right before the 8th bubble would spawn): wax blobs now share ONE sphere model instead of
-`M3D_ModelClone` copies, the sphere is 192 triangles instead of 640, every value handed to M3D is checked for NaN/inf, camera is kept
-inside the room, models outside the view are culled and lights are only enabled for models within their range.
-
 ## STATUS: NOT built or run on a PSP
 No PSP toolchain or hardware was available where this was written. Done: all five app sources were
 syntax-checked on a host against stub PSP headers and the real `M3D.h` / `kirk-trng.h`; shell scripts passed `bash -n`;
@@ -97,9 +67,8 @@ Things most likely to need a tweak on first run:
 2. **Face winding** - if meshes look inside-out: `python3 tools/gen_assets.py --flip-winding`.
 3. **Lighting** - uses `sceGuLightAtt` for distance falloff on top of M3D's lights; if it misbehaves, configure with
    `-DKIRK_LAVA_NO_LIGHT_ATT=ON`.
-4. Text uses sceFont (`pspfont.h`); CMake enables it only if `pspfont.h` and a `libpspfont`/`libfont` exist in the SDK, otherwise (or with `font=m3d`) M3D's bitmap font. The sceFont glyph placement is auto-calibrated at start-up and logged (`TEXT:` lines).
-5. KIRK draws cost ~140-200 us each; the feed is throttled to ~100 draws/s (`KIRK_FEED_BURST`, `KIRK_FEED_SLEEP_US`). The log prints per-frame sim/scene/hud timings every 2 s. Font metrics for the HUD are assumed (Font1 16 px, Font0 8 px).
-6. Performance (~13k static triangles, 4 lights) is untested; ASCII PLY loading may take several seconds.
+4. KIRK draws cost ~140-200 us each; the feed is throttled to ~100 draws/s (`KIRK_FEED_BURST`, `KIRK_FEED_SLEEP_US`). The log prints per-frame sim/scene/hud timings every 2 s. Font metrics for the HUD are assumed (Font1 16 px, Font0 8 px).
+5. Performance (~16k static triangles, 4 lights) is untested; ASCII PLY loading may take several seconds.
 
 ## Licences
 kirk-rng parts: MIT (c) m-c/d (`LICENSE.md`). M3D / OSLib: see `third_party/M3D/LICENSE.md` (GPLv2 text) and

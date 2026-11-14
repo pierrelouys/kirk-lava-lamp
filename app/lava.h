@@ -25,9 +25,7 @@ class Lava {
 public:
   void init(M3D_Model *sphere, M3D_Model *dome, M3D_Texture *wax[3]);
   void update(float dt, bool lampOn);
-  void renderOpaque(bool lit);       /* blobs + pool (all blobs share ONE sphere model: no M3D_ModelClone) */
-  void setMaxActive(int n) { maxActive_ = n; }
-  uint32_t sanitized() const { return sanitized_; }
+  void renderOpaque(bool lit);       /* blobs + pool */
   float heat() const { return heat_; }
   int   active() const;
   uint32_t spawned() const { return serial_; }
@@ -36,17 +34,16 @@ public:
   float flash() const { return flash_; }
 private:
   struct Blob {
-    bool active;
+    bool active; M3D_Model *m;
     float x, y, z, vx, vy, vz, r, T, kh, kc, A, wf, wp, age, idle, grow;
     int pal;
   };
   void trySpawn(Blob &b);
   Blob blobs_[LAVA_MAX_BLOBS];
-  M3D_Model *sphere_, *dome_;
+  M3D_Model *dome_;
   M3D_Texture *wax_[3];
   float heat_, poolH_, turbT_;
-  uint32_t serial_, used_, sanitized_;
-  int maxActive_;
+  uint32_t serial_, used_;
   SpawnInfo last_;
   float flash_;
 };

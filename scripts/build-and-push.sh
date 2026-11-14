@@ -91,8 +91,6 @@ APP_PBP="$(find "$STANDALONE_APP_BUILD" -maxdepth 3 -type f -name 'EBOOT.PBP' -p
 mkdir -p "$HOST_DIR"
 rm -rf "$HOST_DIR/assets"
 cp -r "$ROOT/assets" "$HOST_DIR/assets"          # host0:/assets/ for the PSPLink build
-rm -f "$HOST_DIR/probe.txt"
-[[ -f "$ROOT/probe.txt" ]] && cp "$ROOT/probe.txt" "$HOST_DIR/probe.txt" && echo "[probe] using probe.txt"   # optional run-time switches
 rm -f "$HOST_DIR/$APP.prx" "$HOST_DIR/kcall.prx" "$HOST_DIR/EBOOT.PBP" \
       "$HOST_DIR/$APP.elf" "$HOST_DIR/LICENSE.md"
 cp "$APP_PRX" "$HOST_DIR/$APP.prx"
@@ -170,22 +168,12 @@ for _ in $(seq 1 60); do
 done
 [[ "$CONNECTED" == 1 ]] || { cat "$HOSTFS_LOG" >&2 || true; die "PSPLink did not answer on port $PORT. Check USB passthrough and the PSPLink app."; }
 
-if "$PSPSH" -p "$PORT" -e "modlist" 2>&1 | grep -q "$APP"; then
-  say "Previous $APP is still loaded; stopping and unloading it first"
-  "$PSPSH" -p "$PORT" -e "stopunld $APP" >/dev/null 2>&1 || true
-  sleep 1
-fi
 say "Loading user PRX: host0:/$APP.prx"
 LOAD_OUTPUT="$("$PSPSH" -p "$PORT" -e "ldstart host0:/$APP.prx" 2>&1 || true)"
 printf '%s\n' "$LOAD_OUTPUT"
-# Success is decided by the module list, not by words in the load output.
-MODS="$("$PSPSH" -p "$PORT" -e "modlist" 2>&1 || true)"
-if ! grep -q "$APP" <<<"$MODS"; then
-  printf '%s\n' "$MODS"
-  die "$APP is not in PSPLink's module list after ldstart: the load really failed."
-fi
 if grep -qiE '(^|[^a-z])(error|fail(ed)?)([^a-z]|$)' <<<"$LOAD_OUTPUT"; then
-  warn "ldstart output mentioned an error, but $APP is loaded; check the log below."
+  "$PSPSH" -p "$PORT" -e "modlist" 2>&1 || true
+  die "PSPLink reported a load failure. See the output above."
 fi
 
 say "App launched through PSPLink. This PRX writes its embedded helper to host0:/kcall.prx and loads it."

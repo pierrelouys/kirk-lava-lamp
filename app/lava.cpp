@@ -1,7 +1,6 @@
 #include "lava.h"
 #include "assets_manifest.h"
 #include "psp-log.h"
-#include "diag.h"
 #include <math.h>
 #include <string.h>
 
@@ -13,16 +12,17 @@ static inline float byte01(uint8_t b) { return (float)b * (1.0f / 255.0f); }
 
 void Lava::init(M3D_Model *sphere, M3D_Model *dome, M3D_Texture *wax[3]) {
   memset(&last_, 0, sizeof(last_));
-  sphere_ = sphere; dome_ = dome; maxActive_ = LAVA_MAX_BLOBS; sanitized_ = 0; heat_ = 1.0f; poolH_ = 0.3f; turbT_ = 0; serial_ = 0; used_ = 0; flash_ = 0;
+  dome_ = dome; heat_ = 1.0f; poolH_ = 0.3f; turbT_ = 0; serial_ = 0; used_ = 0; flash_ = 0;
   for (int i = 0; i < 3; ++i) wax_[i] = wax[i];
   for (int i = 0; i < LAVA_MAX_BLOBS; ++i) {
     Blob &b = blobs_[i];
     memset(&b, 0, sizeof(b));
+    b.m = (i == 0) ? sphere : M3D_ModelClone(sphere);
+    M3D_ModelSetLighting(b.m, 0, 0);
     b.idle = 0.4f + 1.9f * (float)i;          /* staggered first births (timing only; no randomness) */
   }
   M3D_ModelSetTexture(dome_, 0, 0, wax_[0]);
   M3D_ModelSetLighting(dome_, 0, 0);
-  M3D_ModelSetLighting(sphere_, 0, 0);
 }
 
 int Lava::active() const {
@@ -49,6 +49,7 @@ void Lava::trySpawn(Blob &b) {
   b.idle = 1.5f + byte01(q[12]) * 6.0f;      /* rest time AFTER this bubble returns to the pool */
   b.x = rad * cosf(ang); b.z = rad * sinf(ang);
   b.y = poolH_ + b.r * 0.9f; b.vy = 0.02f; b.age = 0; b.grow = 0.35f; b.active = true;
+  M3D_ModelSetTexture(b.m, 0, 0, wax_[b.pal]);
 
   last_.valid = true; last_.serial = ++serial_; last_.recSeq = rec.seq;
   memcpy(last_.rnd, q, KIRK_RND_BYTES);
@@ -60,7 +61,6 @@ void Lava::trySpawn(Blob &b) {
 }
 
 void Lava::update(float dt, bool lampOn) {
-  DIAG_STAGE("lava.update");
   if (dt > 0.05f) dt = 0.05f;
   heat_ += ((lampOn ? 1.f : 0.f) - heat_) * clampf(dt * (lampOn ? 0.10f : 0.05f), 0.f, 1.f);
   flash_ = clampf(flash_ - dt * 0.8f, 0.f, 1.f);
@@ -87,7 +87,7 @@ void Lava::update(float dt, bool lampOn) {
     if (!b.active) {
       ++idleCount;
       b.idle -= dt;
-      if (b.idle <= 0.f && heat_ > 0.55f && active() < maxActive_) trySpawn(b);
+      if (b.idle <= 0.f && heat_ > 0.55f) trySpawn(b);
       continue;
     }
     b.age += dt;
@@ -111,10 +111,6 @@ void Lava::update(float dt, bool lampOn) {
       if (vn > 0) { b.vx -= 1.5f * vn * nx; b.vz -= 1.5f * vn * nz; }
     }
     if (b.y > H - b.r * 0.8f) { b.y = H - b.r * 0.8f; if (b.vy > 0) b.vy = -0.05f; }
-    if (!__builtin_isfinite(b.x) || !__builtin_isfinite(b.y) || !__builtin_isfinite(b.z) || !__builtin_isfinite(b.vx) || !__builtin_isfinite(b.vy) || !__builtin_isfinite(b.vz) || !__builtin_isfinite(b.T)) {
-      pspLogWrite("LAVA: non-finite state in blob %d (x=%f y=%f z=%f vy=%f T=%f) -> dropped", i, b.x, b.y, b.z, b.vy, b.T);
-      b.active = false; b.idle = 2.0f; sanitized_++; continue;
-    }
     if (b.age > 1.0f && b.vy <= 0.02f && b.y - b.r * 0.75f <= poolH_ * 0.85f) {   /* back into the pool */
       b.active = false;
     }
@@ -136,29 +132,19 @@ void Lava::update(float dt, bool lampOn) {
 }
 
 void Lava::renderOpaque(bool lit) {
-  DIAG_STAGE("lava.render");
   const float ox = LAMP_X, oy = GLASS_Y0, oz = LAMP_Z;
-  M3D_ModelSetLighting(sphere_, 0, lit ? 1 : 0);
   for (int i = 0; i < LAVA_MAX_BLOBS; ++i) {
     Blob &b = blobs_[i];
     if (!b.active) continue;
-    diagDetail(1000 + i);
     float wob = 0.07f * sinf(b.age * b.wf + b.wp);
     float sy = 1.f + clampf(fabsf(b.vy) * 1.2f, 0.f, 0.45f) + wob;
     float sx = 1.f / sqrtf(sy);
     float s = b.r * (0.4f + 0.6f * b.grow);
-    float px = ox + b.x, py = oy + b.y, pz = oz + b.z, sX = s * sx, sY = s * sy;
-    if (!__builtin_isfinite(px) || !__builtin_isfinite(py) || !__builtin_isfinite(pz) || !__builtin_isfinite(sX) || !__builtin_isfinite(sY) || sX <= 0.f || sY <= 0.f) {
-      pspLogWrite("LAVA: refusing to render blob %d (p=%f,%f,%f s=%f,%f)", i, px, py, pz, sX, sY);
-      b.active = false; sanitized_++; continue;
-    }
-    M3D_ModelSetTexture(sphere_, 0, 0, wax_[b.pal]);
-    M3D_ModelSetPosition(sphere_, 0, px, py, pz);
-    M3D_ModelSetScale(sphere_, 0, sX, sY, sX);
-    M3D_ModelRender(sphere_, 0);
+    M3D_ModelSetPosition(b.m, 0, ox + b.x, oy + b.y, oz + b.z);
+    M3D_ModelSetScale(b.m, 0, s * sx, s * sy, s * sx);
+    M3D_ModelSetLighting(b.m, 0, lit ? 1 : 0);
+    M3D_ModelRender(b.m, 0);
   }
-  diagDetail(1100);
-  M3D_ModelSetTexture(dome_, 0, 0, wax_[0]);
   M3D_ModelSetPosition(dome_, 0, ox, oy, oz);
   M3D_ModelSetScale(dome_, 0, GLASS_R * 0.97f, poolH_, GLASS_R * 0.97f);
   M3D_ModelSetLighting(dome_, 0, lit ? 1 : 0);

@@ -2,7 +2,6 @@
 #include "config.h"
 #include "kirk-trng.h"
 #include "psp-log.h"
-#include "diag.h"
 
 #include <pspkernel.h>
 #include <string.h>
@@ -114,7 +113,6 @@ int kirkFeedStart(void) {
     g_st.state = KIRK_STATE_FAILED;
     return rc;
   }
-  diagRegisterFeedThread(g_thread);
   pspLogWrite("FEED: worker thread started (burst=%u, ring=%u)", BURST, RING);
   return 0;
 }

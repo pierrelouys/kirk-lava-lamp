@@ -18,9 +18,6 @@ public:
   M3D_Model *sphere() const;
   M3D_Model *dome() const;
   void configureLights(const RoomState &s);
-  /* eye/tgt: camera position and look-at point (for view culling) */
-  void render(M3D_Camera *cam, Lava &lava, const RoomState &s, const float eye[3], const float tgt[3]);
-  /* statistics of the last rendered frame */
-  int statDrawn() const; int statCulled() const; int statTris() const; int statLights() const;
+  void render(M3D_Camera *cam, Lava &lava, const RoomState &s);
   int totalAssets() const;
 };
