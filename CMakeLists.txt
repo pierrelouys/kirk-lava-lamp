@@ -41,6 +41,7 @@ add_custom_target(kcall_files DEPENDS kcall.S)
 add_library(kirk-kcall-lib STATIC
   kcall-loader.c
   psp-log.c
+  app-path.c
   ${CMAKE_CURRENT_BINARY_DIR}/embedded.c
   ${CMAKE_CURRENT_BINARY_DIR}/kcall.S
 )
@@ -50,21 +51,4 @@ add_dependencies(kirk-kcall-lib kcall_prx kcall_files)
 target_compile_options(kirk-kcall-lib PRIVATE -Os -G0 -Wall -fno-pic -g3)
 target_include_directories(kirk-kcall-lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
-# Build the app either as a PSPLink PRX (host0: paths) or as a standalone
-# ELF-backed EBOOT.PBP (paths relative to the EBOOT folder).
-option(BUILD_PSPLINK "Build the app as a PSPLink PRX" OFF)
-option(BUILD_STANDALONE "Build the app as an ELF-backed EBOOT.PBP" OFF)
-
-if(BUILD_PSPLINK AND BUILD_STANDALONE)
-  message(FATAL_ERROR "Choose either BUILD_PSPLINK or BUILD_STANDALONE, not both")
-endif()
-
-if(BUILD_PSPLINK OR BUILD_STANDALONE)
-  if(BUILD_PSPLINK)
-    target_compile_definitions(kirk-kcall-lib PRIVATE KIRK_PSPLINK_HOST0=1)
-  else()
-    target_compile_definitions(kirk-kcall-lib PRIVATE KIRK_STANDALONE=1)
-  endif()
-
-  add_subdirectory(app)
-endif()
+add_subdirectory(app)

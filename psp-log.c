@@ -23,25 +23,6 @@ int pspLogOpen(const char *path) {
   return g_psp_log_fd;
 }
 
-int pspLogOpenAppend(const char *path) {
-  if (g_psp_log_fd >= 0) {
-    sceIoClose(g_psp_log_fd);
-    g_psp_log_fd = -1;
-  }
-  if (path == NULL) {
-    return -1;
-  }
-
-  g_psp_log_fd = sceIoOpen(path,
-                           PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND,
-                           0777);
-  if (g_psp_log_fd < 0) {
-    /* Append unsupported on this device: fall back to truncating. */
-    return pspLogOpen(path);
-  }
-  return g_psp_log_fd;
-}
-
 int pspLogWrite(const char *format, ...) {
   char line[768];
   int prefix;
@@ -84,8 +65,4 @@ void pspLogClose(void) {
     sceIoClose(g_psp_log_fd);
     g_psp_log_fd = -1;
   }
-}
-
-int pspLogIsOpen(void) {
-  return g_psp_log_fd >= 0;
 }

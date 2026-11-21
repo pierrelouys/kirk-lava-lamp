@@ -1,5 +1,3 @@
-build-psplink/
-build-standalone/
 build/
-dist/
+KIRK-LAVA-LAMP/
 __pycache__/

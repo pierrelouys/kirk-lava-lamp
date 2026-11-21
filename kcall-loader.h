@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-/* Writes the embedded kcall.prx to PRX_FILE, then loads/starts it in the
+/* Writes the embedded kcall.prx next to the running EBOOT/PRX, then loads/starts it in the
  * kernel partition. Returns 0 on success, KCALL_ERROR_* on failure. */
 int kcallLoadPrx(void);
 
