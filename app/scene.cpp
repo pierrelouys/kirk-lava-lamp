@@ -2,6 +2,8 @@
 #include "assets_manifest.h"
 #include "app-path.h"
 #include "psp-log.h"
+#include "perf.h"
+#include "girl.h"
 #include <pspkernel.h>
 #include <pspgu.h>
 #include <stdio.h>
@@ -14,16 +16,28 @@ enum TexId {
   T_GLASS, T_LIQUID, T_HALO, T_GLOW_WARM, T_GLOW_COOL, T_BULB, T_WAX0, T_WAX1, T_WAX2,
   T_COUNT
 };
-struct TexDef { const char *file; u32 psm; };
+struct TexDef { const char *file; u32 psm; int mip; };  /* mip=1: load the <name>_mip1/_mip2.png levels */
 static const TexDef kTex[T_COUNT] = {
-  {"floor", COLOR_5650}, {"walnut", COLOR_5650}, {"teak", COLOR_5650}, {"trim", COLOR_5650},
-  {"ceiling", COLOR_5650}, {"rug", COLOR_5650}, {"couch", COLOR_5650}, {"pillows", COLOR_5650},
-  {"brass", COLOR_5650}, {"chrome", COLOR_5650}, {"tvplastic", COLOR_5650}, {"grille", COLOR_5650},
-  {"tvscreen", COLOR_5650}, {"tvoff", COLOR_5650}, {"art", COLOR_5650}, {"books", COLOR_5650},
-  {"curtain", COLOR_5650}, {"window", COLOR_5650}, {"leaf", COLOR_5650}, {"terracotta", COLOR_5650},
-  {"ceramic", COLOR_5650}, {"shade", COLOR_5650}, {"pendant", COLOR_5650}, {"sheet", COLOR_5650},
-  {"glass", COLOR_4444}, {"liquid", COLOR_4444}, {"halo", COLOR_4444}, {"glow_warm", COLOR_4444},
-  {"glow_cool", COLOR_4444}, {"bulb", COLOR_4444}, {"wax0", COLOR_4444}, {"wax1", COLOR_4444}, {"wax2", COLOR_4444}
+  {"floor", COLOR_5650, 1}, {"walnut", COLOR_5650, 0}, {"teak", COLOR_5650, 0}, {"trim", COLOR_5650, 0},
+  {"ceiling", COLOR_5650, 0}, {"rug", COLOR_5650, 0}, {"couch", COLOR_5650, 0}, {"pillows", COLOR_5650, 0},
+  {"brass", COLOR_5650, 0}, {"chrome", COLOR_5650, 0}, {"tvplastic", COLOR_5650, 0}, {"grille", COLOR_5650, 0},
+  {"tvscreen", COLOR_5650, 0}, {"tvoff", COLOR_5650, 0}, {"art", COLOR_5650, 0}, {"books", COLOR_5650, 0},
+  {"curtain", COLOR_5650, 0}, {"window", COLOR_5650, 0}, {"leaf", COLOR_5650, 0}, {"terracotta", COLOR_5650, 0},
+  {"ceramic", COLOR_5650, 0}, {"shade", COLOR_5650, 0}, {"pendant", COLOR_5650, 0}, {"sheet", COLOR_5650, 0},
+  {"glass", COLOR_4444, 0}, {"liquid", COLOR_4444, 0}, {"halo", COLOR_4444, 0}, {"glow_warm", COLOR_4444, 0},
+  {"glow_cool", COLOR_4444, 0}, {"bulb", COLOR_4444, 0}, {"wax0", COLOR_4444, 0}, {"wax1", COLOR_4444, 0}, {"wax2", COLOR_4444, 0}
+};
+static const float kMipBias = 0.0f;   /* no extra blur: mip level chosen purely from the texel/pixel ratio */
+/* Load order = VRAM priority. M3D puts each texture in VRAM if it still fits and otherwise in main RAM, and VRAM is
+   (almost) full, so what loads first gets the fast memory. Big textures that are drawn over large areas come first, then
+   textures of the heavily drawn models, then the tiny ones; the big textures of cheap models (art, TV screen) come last so
+   they can't use up room that several small textures could have had. Order only: no texture is changed. */
+static const TexId kLoadOrder[T_COUNT] = {
+  T_FLOOR, T_WALNUT, T_RUG, T_COUCH, T_TEAK, T_BRASS, T_PILLOWS, T_BOOKS,
+  T_LIQUID, T_HALO, T_WAX0, T_WAX1, T_WAX2,
+  T_TRIM, T_CEILING, T_TVPLASTIC, T_GRILLE, T_SHADE, T_PENDANT, T_LEAF, T_TERRACOTTA, T_CERAMIC, T_SHEET, T_TVOFF,
+  T_CURTAIN, T_WINDOW, T_CHROME, T_GLASS, T_GLOW_WARM, T_GLOW_COOL, T_BULB,
+  T_ART, T_TVSCREEN
 };
 static M3D_Texture *g_tex[T_COUNT];
 
@@ -62,6 +76,23 @@ static bool fileExists(const char *p) {
   sceIoClose(fd); return true;
 }
 
+/* Vertex / face counts straight from the PLY header (for the profiler's model table). */
+static void plyCounts(const char *path, unsigned *verts, unsigned *faces) {
+  *verts = *faces = 0;
+  SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+  if (fd < 0) return;
+  char hdr[1024]; int n = sceIoRead(fd, hdr, sizeof(hdr) - 1);
+  sceIoClose(fd);
+  if (n <= 0) return;
+  hdr[n] = 0;
+  const char *v = strstr(hdr, "element vertex "), *f = strstr(hdr, "element face ");
+  if (v) sscanf(v + 15, "%u", verts);
+  if (f) sscanf(f + 13, "%u", faces);
+}
+static unsigned g_verts[M_COUNT], g_tris[M_COUNT];
+static int      g_lit[M_COUNT];           /* 0 off, 1 on, 2 switches at runtime */
+static void setLit(int id, int on) { M3D_ModelSetLighting(g_m[id], 0, on); g_lit[id] = on; }
+
 int Scene::totalAssets() const { return T_COUNT + M_COUNT; }
 M3D_Model *Scene::blobModel(int palette) const {
   if (palette < 0 || palette >= 3) return 0;
@@ -72,15 +103,20 @@ M3D_Model *Scene::dome() const { return g_m[M_DOME]; }
 bool Scene::load(void (*progress)(const char *, int, int), char *err, int errLen) {
   char path[160];
   int step = 0, total = totalAssets();
-  for (int i = 0; i < T_COUNT; ++i) {
+  for (int k = 0; k < T_COUNT; ++k) {
+    const int i = kLoadOrder[k];
     snprintf(path, sizeof(path), "%sassets/tex/%s.png", appDir(), kTex[i].file);
     if (!fileExists(path)) { snprintf(err, errLen, "MISSING %s", path); pspLogWrite("LOAD: %s", err); return false; }
+    /* M3D loads <name>_mip1.png / _mip2.png inside M3D_LoadTexture, and only when the mipmap switch is on at that moment. */
+    M3D_SetMipMapping(kTex[i].mip, kMipBias);
     g_tex[i] = M3D_LoadTexture(path, M3D_IN_VRAM, kTex[i].psm);
     if (!g_tex[i]) { snprintf(err, errLen, "BAD TEXTURE %s", path); pspLogWrite("LOAD: %s", err); return false; }
     if (progress) progress(kTex[i].file, ++step, total);
   }
   for (int i = 0; i < M_COUNT; ++i) {
+    g_lit[i] = 1;
     snprintf(path, sizeof(path), "%sassets/models/%s.ply", appDir(), kModel[i].file);
+    plyCounts(path, &g_verts[i], &g_tris[i]);
     if (!fileExists(path)) { snprintf(err, errLen, "MISSING %s", path); pspLogWrite("LOAD: %s", err); return false; }
     g_m[i] = M3D_LoadModelPLY(path, 0, COLOR_5650);
     if (!g_m[i]) { snprintf(err, errLen, "BAD MODEL %s", path); pspLogWrite("LOAD: %s", err); return false; }
@@ -96,15 +132,24 @@ bool Scene::load(void (*progress)(const char *, int, int), char *err, int errLen
   static u8 tvAnim[17] = {16, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
   M3D_ModelTexture3D_Animate(g_m[M_TV_SCREEN], 0, 0, 4, 4, tvAnim, 0.35f);
   M3D_ModelSetTextureFilter(g_m[M_TV_SCREEN], 0, 0, 0, 0);
-  M3D_ModelSetLighting(g_m[M_TV_SCREEN], 0, 0);
-  M3D_ModelSetLighting(g_m[M_WINDOW_GLASS], 0, 0);
-  M3D_ModelSetLighting(g_m[M_LAMP_LIQUID], 0, 0);
-  M3D_ModelSetLighting(g_m[M_LAMP_GLASS], 0, 0);
-  M3D_ModelSetLighting(g_m[M_LAMP_HALO], 0, 0);
-  M3D_ModelSetLighting(g_m[M_LAMP_BULB], 0, 0);
-  M3D_ModelSetLighting(g_m[M_LAMP_POOL], 0, 0);
-  M3D_ModelSetLighting(g_m[M_LAMP_WALLGLOW], 0, 0);
-  M3D_ModelSetLighting(g_m[M_TV_GLOW], 0, 0);
+  setLit(M_TV_SCREEN, 0);
+  setLit(M_WINDOW_GLASS, 0);
+  setLit(M_LAMP_LIQUID, 0);
+  setLit(M_LAMP_GLASS, 0);
+  setLit(M_LAMP_HALO, 0);
+  setLit(M_LAMP_BULB, 0);
+  setLit(M_LAMP_POOL, 0);
+  setLit(M_LAMP_WALLGLOW, 0);
+  setLit(M_TV_GLOW, 0);
+  setLit(M_TV_SCREEN_OFF, 0);
+  g_lit[M_PENDANT_GLOBE] = g_lit[M_FL_SHADE] = 2;
+  g_lit[M_BLOB_WAX0] = g_lit[M_BLOB_WAX1] = g_lit[M_BLOB_WAX2] = g_lit[M_DOME] = 2;
+  for (int i = 0; i < M_COUNT; ++i) {
+    const char *nm = i == M_TV_SCREEN_OFF ? "tv_screen_off" : i == M_BLOB_WAX0 ? "blob_wax0" :
+                     i == M_BLOB_WAX1 ? "blob_wax1" : i == M_BLOB_WAX2 ? "blob_wax2" : kModel[i].file;
+    perfItemInfo(i, nm, g_verts[i], g_tris[i], g_lit[i]);
+  }
+  perfLogModelTable();
   return true;
 }
 
@@ -144,9 +189,17 @@ static void lightsOff() {
   for (int i = 0; i < 4; ++i) { M3D_LightDisable(i); }
 }
 
-void Scene::render(M3D_Camera *cam, Lava &lava, const RoomState &s) {
+static inline void drawModel(int id, int transparent, PerfGpuClass cls) {
+  M3D_ModelRender(g_m[id], transparent);
+  perfCount(PC_MODELS);
+  perfGpuMark(id, cls);
+}
+
+void Scene::render(M3D_Camera *cam, Lava &lava, const RoomState &s, Girl *girl) {
   M3D_CameraSet(cam);
   lightsOn(s);
+  perfGpuMark(PG_PRE, PGC_PRE);
+  perfMark(PB_SC_LIGHTS);
   static const int solid[] = {
     M_FLOOR, M_WALL_BACK, M_WALL_LEFT, M_WALL_RIGHT, M_WALL_FRONT, M_CEILING, M_TRIM, M_PENDANT_FIX,
     M_CREDENZA, M_CREDENZA_PULLS, M_LAMP_BASE, M_LAMP_CAP, M_RUG, M_COUCH, M_COUCH_LEGS, M_PILLOWS,
@@ -155,41 +208,50 @@ void Scene::render(M3D_Camera *cam, Lava &lava, const RoomState &s) {
     M_PLANT_POT, M_PLANT_LEAVES
   };
   for (unsigned i = 0; i < sizeof(solid) / sizeof(solid[0]); ++i) {
-    M3D_ModelRender(g_m[solid[i]], 0);
+    drawModel(solid[i], 0, PGC_SOLID);
   }
+  if (girl) {          /* lit by the room's lights, drawn before the translucent layers */
+    girl->render();
+    perfCount(PC_MODELS);
+    perfGpuMark(PG_GIRL, PGC_SOLID);
+  }
+  perfMark(PB_SC_SOLID);
 
   /* emissive things switch between "lit by the room" (off) and "full bright" (on) */
   M3D_ModelSetLighting(g_m[M_PENDANT_GLOBE], 0, s.ceiling ? 0 : 1);
-  M3D_ModelRender(g_m[M_PENDANT_GLOBE], 0);
+  drawModel(M_PENDANT_GLOBE, 0, PGC_EMISSIVE);
   M3D_ModelSetLighting(g_m[M_FL_SHADE], 0, s.floorLamp ? 0 : 1);
-  M3D_ModelRender(g_m[M_FL_SHADE], 0);
-  M3D_ModelRender(g_m[M_WINDOW_GLASS], 0);
+  drawModel(M_FL_SHADE, 0, PGC_EMISSIVE);
+  drawModel(M_WINDOW_GLASS, 0, PGC_EMISSIVE);
   if (s.tv) {
-    M3D_ModelRender(g_m[M_TV_SCREEN], 0);
+    drawModel(M_TV_SCREEN, 0, PGC_EMISSIVE);
   } else {
     M3D_ModelSetLighting(g_m[M_TV_SCREEN_OFF], 0, 0);
-    M3D_ModelRender(g_m[M_TV_SCREEN_OFF], 0);
+    drawModel(M_TV_SCREEN_OFF, 0, PGC_EMISSIVE);
   }
+  perfMark(PB_SC_EMISSIVE);
 
   /* the stars of the show: wax inside the lamp (opaque), then translucent layers */
   bool hot = lava.heat() > 0.35f;
   lava.renderOpaque(!hot);
   lightsOff();
+  perfMark(PB_SC_LAVA);
 
   if (s.lava) {
     float h = lava.heat();
     if (h > 0.15f) {
-      M3D_ModelRender(g_m[M_LAMP_WALLGLOW], 2);
-      M3D_ModelRender(g_m[M_LAMP_POOL], 2);
+      drawModel(M_LAMP_WALLGLOW, 2, PGC_TRANS);
+      drawModel(M_LAMP_POOL, 2, PGC_TRANS);
     }
   }
   if (s.tv) {
-    M3D_ModelRender(g_m[M_TV_GLOW], 2);
+    drawModel(M_TV_GLOW, 2, PGC_TRANS);
   }
-  M3D_ModelRender(g_m[M_LAMP_LIQUID], 2);
+  drawModel(M_LAMP_LIQUID, 2, PGC_TRANS);
   if (s.lava) {
-    M3D_ModelRender(g_m[M_LAMP_BULB], 2);
-    M3D_ModelRender(g_m[M_LAMP_HALO], 2);
+    drawModel(M_LAMP_BULB, 2, PGC_TRANS);
+    drawModel(M_LAMP_HALO, 2, PGC_TRANS);
   }
-  M3D_ModelRender(g_m[M_LAMP_GLASS], 2);
+  drawModel(M_LAMP_GLASS, 2, PGC_TRANS);
+  perfMark(PB_SC_TRANS);
 }

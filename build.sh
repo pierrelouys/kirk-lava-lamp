@@ -26,6 +26,9 @@ done
 if [[ ! -d "$ROOT/assets/models" ]]; then
   python3 "$ROOT/tools/gen_assets.py"
 fi
+if [[ ! -f "$ROOT/assets/girl/girl.m3a" || ! -f "$ROOT/app/girl_layout.h" ]]; then
+  python3 "$ROOT/tools/gen_girl.py"     # the player character (needs numpy + Pillow)
+fi
 
 rm -rf "$BUILD"
 cmake -S "$ROOT" -B "$BUILD" -DCMAKE_TOOLCHAIN_FILE="$PSPDEV/psp/share/pspdev.cmake"

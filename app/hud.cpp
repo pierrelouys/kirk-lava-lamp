@@ -1,5 +1,6 @@
 #include "hud.h"
 #include "kirk_feed.h"
+#include "perf.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -10,9 +11,10 @@ static void hex(const uint8_t *p, int n, char *out) {
 }
 static void text(M3D_Texture *f, int x, int y, u32 col, const char *s) {
   char buf[200]; strncpy(buf, s, sizeof(buf) - 1); buf[sizeof(buf) - 1] = 0;
+  perfCount(PC_TEXTS);
   M3D_Print(f, x, y, col, 0, 0, 0, buf);
 }
-static void rect(int x, int y, int w, int h, u32 c) { M3D_DrawGradientRect(x, y, w, h, c, c, c, c); }
+static void rect(int x, int y, int w, int h, u32 c) { perfCount(PC_RECTS); M3D_DrawGradientRect(x, y, w, h, c, c, c, c); }
 
 static const char *kPal[3] = {"ORANGE", "PINK", "AMBER"};
 
@@ -22,6 +24,11 @@ void hudDraw(const HudInfo &h, const Lava &lava, M3D_Texture *f0, M3D_Texture *f
   char b[160], hx[64];
 
   M3D_2DMode(1);
+  if (h.prompt && h.prompt[0]) {              /* context action, centred above the panel */
+    int w = (int)strlen(h.prompt) * 16, x = 240 - w / 2;
+    rect(x - 10, 160, w + 20, 22, RGBA(0, 0, 0, 150));
+    text(f1, x, 163, RGBA(255, 236, 170, 255), h.prompt);
+  }
   bool bad = (st->state == KIRK_STATE_FAILED || st->state == KIRK_STATE_IDLE);
   bool soft = (st->state == KIRK_STATE_DEV_SOFT);
 
@@ -42,6 +49,7 @@ void hudDraw(const HudInfo &h, const Lava &lava, M3D_Texture *f0, M3D_Texture *f
   }
 
   /* ---- full panel ---- */
+  perfCount(PC_RECTS, 2);   /* panel gradient + top line */
   M3D_DrawGradientRect(0, 186, 480, 86, RGBA(0, 0, 0, 120), RGBA(0, 0, 0, 120), RGBA(0, 0, 0, 215), RGBA(0, 0, 0, 215));
   M3D_DrawLine(0, 186, RGBA(60, 255, 120, 255), 480, 186, RGBA(255, 150, 40, 255));
 
@@ -106,8 +114,8 @@ void hudDraw(const HudInfo &h, const Lava &lava, M3D_Texture *f0, M3D_Texture *f
   if (h.helpTimer > 0.f) {
     int a = h.helpTimer > 1.f ? 190 : (int)(190 * h.helpTimer);
     rect(0, 0, 330, 44, RGBA(0, 0, 0, a / 2));
-    text(f0, 4, 3, RGBA(255, 255, 255, a + 65 > 255 ? 255 : a + 65), "STICK/DPAD orbit  L/R tilt  UP/DN zoom");
-    text(f0, 4, 13, RGBA(255, 255, 255, a + 65 > 255 ? 255 : a + 65), "X ceiling  [] floor lamp  /\\ TV  O lava lamp");
+    text(f0, 4, 3, RGBA(255, 255, 255, a + 65 > 255 ? 255 : a + 65), "STICK walk  DPAD camera  R/L zoom");
+    text(f0, 4, 13, RGBA(255, 255, 255, a + 65 > 255 ? 255 : a + 65), "X sit down / stand up (near the couch)");
     text(f0, 4, 23, RGBA(255, 255, 255, a + 65 > 255 ? 255 : a + 65), "SELECT hud mode   START quit");
   }
   const RoomState &r = *h.room;

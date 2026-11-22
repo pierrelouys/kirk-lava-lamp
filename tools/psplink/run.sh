@@ -5,7 +5,7 @@
 #   3. starts usbhostfs_pc (with sudo only if the USB device is not accessible without it)
 #   4. loads and starts the PRX
 # Keep this terminal open; Ctrl-C stops usbhostfs_pc.
-#   environment: PSPLINK_PORT=10000  PSPDEV=...
+#   environment: PSPLINK_PORT=10000  PSPDEV=...  USBHOSTFS_SUDO=auto|0|1
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -41,25 +41,54 @@ USBHOSTFS="$(command -v usbhostfs_pc)"     # full path: sudo does not inherit PA
 # 2) USB attach through PowerShell, only on WSL and only if the PSP is not visible yet
 if is_wsl; then ensure_wsl_psp_attached; fi
 
-# 3) sudo only if the PSP's USB node is not writable by this user
-need_sudo() {
-  [[ "$(id -u)" -ne 0 ]] || return 1
-  local d bus dev node
-  for d in /sys/bus/usb/devices/*; do
-    [[ -r "$d/idVendor" && -r "$d/idProduct" ]] || continue
-    [[ "$(cat "$d/idVendor")$(cat "$d/idProduct")" == "054c01c9" ]] || continue
-    bus="$(cat "$d/busnum")"; dev="$(cat "$d/devnum")"
-    node="$(printf '/dev/bus/usb/%03d/%03d' "$bus" "$dev")"
-    [[ -w "$node" ]] && return 1 || return 0
+# 3) sudo only if the PSP's USB node is not readable and writable by this user.
+#    USBHOSTFS_SUDO=auto (default) | 0 (never) | 1 (always)
+psp_usb_device_node() {
+  local sysfs_root="${PSP_USB_SYSFS_ROOT:-/sys/bus/usb/devices}"
+  local device_root="${PSP_USB_DEVICE_ROOT:-/dev/bus/usb}"
+  local dev vendor product busnum devnum node
+  [[ -d "$sysfs_root" ]] || return 1
+  for dev in "$sysfs_root"/*; do
+    [[ -r "$dev/idVendor" && -r "$dev/idProduct" ]] || continue
+    vendor="$(tr '[:upper:]' '[:lower:]' < "$dev/idVendor" | tr -d '[:space:]')"
+    product="$(tr '[:upper:]' '[:lower:]' < "$dev/idProduct" | tr -d '[:space:]')"
+    [[ "$vendor:$product" == "054c:01c9" ]] || continue
+    busnum="$(cat "$dev/busnum" 2>/dev/null || true)"
+    devnum="$(cat "$dev/devnum" 2>/dev/null || true)"
+    [[ "$busnum" =~ ^[0-9]+$ && "$devnum" =~ ^[0-9]+$ ]] || continue
+    node="$(printf '%s/%03d/%03d' "$device_root" "$((10#$busnum))" "$((10#$devnum))")"
+    [[ -e "$node" ]] && { printf '%s\n' "$node"; return 0; }
   done
-  return 0
+  return 1
 }
+
 SUDO=()
-if need_sudo; then
-  command -v sudo >/dev/null 2>&1 || die "The PSP USB device needs root and sudo is not installed."
+choose_usbhostfs_privilege() {
+  local node=""
+  if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+    say "Already running as root; usbhostfs_pc does not need sudo."
+    return 0
+  fi
+  case "${USBHOSTFS_SUDO:-auto}" in
+    auto)
+      node="$(psp_usb_device_node || true)"
+      [[ -n "$node" ]] || die "PSP USB device 054c:01c9 is not visible in Linux USBFS; cannot start usbhostfs_pc."
+      if [[ -r "$node" && -w "$node" ]]; then
+        say "PSP USB node $node is accessible; no sudo needed."
+        return 0
+      fi
+      say "PSP USB node $node is not accessible to this user; requesting sudo for usbhostfs_pc."
+      ;;
+    1|yes|true) say "USBHOSTFS_SUDO forces sudo for usbhostfs_pc." ;;
+    0|no|false) say "USBHOSTFS_SUDO disables sudo; using current USB permissions."; return 0 ;;
+    *) die "USBHOSTFS_SUDO must be auto, 0, or 1." ;;
+  esac
+  command -v sudo >/dev/null 2>&1 || die "sudo is required for USB access. Install the udev rule with $SCRIPT_DIR/install-udev-rule.sh or run as root."
   sudo -v
   SUDO=(sudo)
-fi
+}
+psp_usb_device_node >/dev/null || die "PSP Type-B USB interface 054c:01c9 is not visible to Linux. On WSL, check usbipd attach; otherwise reconnect the PSP in PSPLink USB mode."
+choose_usbhostfs_privilege
 
 HOSTFS_LOG="$(mktemp)"
 say "Starting usbhostfs_pc on port $PORT (host0:/ = $OUT)"

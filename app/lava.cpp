@@ -1,4 +1,5 @@
 #include "lava.h"
+#include "perf.h"
 #include "assets_manifest.h"
 #include "psp-log.h"
 #include <pspkernel.h>
@@ -156,9 +157,13 @@ void Lava::renderOpaque(bool lit) {
     M3D_ModelSetScale(model, 0, s * sx, s * sy, s * sx);
     M3D_ModelSetLighting(model, 0, lit ? 1 : 0);
     M3D_ModelRender(model, 0);
+    perfCount(PC_MODELS);
+    perfGpuMark(PG_LAVA_BLOBS, PGC_LAVA);
   }
   M3D_ModelSetPosition(dome_, 0, ox, oy, oz);
   M3D_ModelSetScale(dome_, 0, GLASS_R * 0.97f, poolH_, GLASS_R * 0.97f);
   M3D_ModelSetLighting(dome_, 0, lit ? 1 : 0);
   M3D_ModelRender(dome_, 0);
+  perfCount(PC_MODELS);
+  perfGpuMark(PG_LAVA_DOME, PGC_LAVA);
 }

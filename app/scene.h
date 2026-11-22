@@ -2,6 +2,8 @@
 #include "m3d_include.h"
 #include "lava.h"
 
+class Girl;
+
 struct RoomState {
   bool ceiling;     /* pendant light       (PSP light 0) */
   bool floorLamp;   /* tripod floor lamp   (PSP light 1; otherwise dim moonlight) */
@@ -17,6 +19,6 @@ public:
   M3D_Model *blobModel(int palette) const;
   M3D_Model *dome() const;
   void configureLights(const RoomState &s);
-  void render(M3D_Camera *cam, Lava &lava, const RoomState &s);
+  void render(M3D_Camera *cam, Lava &lava, const RoomState &s, Girl *girl = 0);
   int totalAssets() const;
 };

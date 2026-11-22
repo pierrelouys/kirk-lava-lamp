@@ -12,7 +12,9 @@ add_library(kirk-lava-lamp-objs OBJECT
   kirk_feed.cpp
   lava.cpp
   scene.cpp
+  girl.cpp
   hud.cpp
+  perf.cpp
 )
 
 target_include_directories(kirk-lava-lamp-objs PRIVATE

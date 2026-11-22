@@ -20,6 +20,9 @@
 #include "lava.h"
 #include "scene.h"
 #include "hud.h"
+#include "girl.h"
+#include "girl_layout.h"
+#include "perf.h"
 
 PSP_MODULE_INFO("kirk-lava-lamp", 0, 1, 1);
 PSP_HEAP_SIZE_KB(-1024);
@@ -112,67 +115,120 @@ int main(int argc, char **argv) {
 
   M3D_Camera *cam = M3D_CameraInit();
   M3D_InitMatrixSystem(42.0f, 0.5f, 100.0f, 1);
-  M3D_SetMipMapping(1, 0.6f);
+  M3D_SetMipMapping(1, 0.0f);  /* draw-time level bias; the mip levels themselves are loaded per texture in Scene::load */
 
-  RoomState room = { false, false, true, true };
+  RoomState room = { true, true, true, true };   /* all lights on; they stay that way until the girl can reach the switches */
   scene.configureLights(room);
 
   M3D_Model *blobModels[3] = { scene.blobModel(0), scene.blobModel(1), scene.blobModel(2) };
   Lava lava;
   lava.init(blobModels, scene.dome());
-  kirkFeedStart();
 
-  float yaw = 0.0f, pitch = 0.20f, dist = 8.8f, helpTimer = 12.0f, fps = 0.f;
+  /* the player character: ~2.4 MB of text model, so this takes a few seconds on the device */
+  Girl girl;
+  loadingScreen("girl", 0, 1);
+  if (!girl.load(err, sizeof(err))) {
+    fatalScreen("ASSET ERROR", err, "copy the assets/ folder next to the EBOOT / PRX");
+    return 0;
+  }
+  perfItemInfo(PG_GIRL, "girl", GIRL_TRIS * 3, GIRL_TRIS, 1);
+  kirkFeedStart();
+  perfInit();
+  perfGpuInit();
+
+  /* Third-person camera orbiting the girl. yaw 0 looks towards -z (the lamp wall); yaw grows turning right. */
+  const float kLookAtH = 2.3f, kDistMin = 3.5f, kDistMax = 15.0f;
+  float camYaw = 0.0f, camPitch = 0.30f, camDist = 9.0f;
+  girl.reset(1.5f, -2.5f, 0.0f);
+  float helpTimer = 12.0f, fps = 0.f;
   int hudMode = 0;
   unsigned long long last = sceKernelGetSystemTimeWide();
-  const float tx = LAMP_X, ty = GLASS_Y0 + GLASS_H * 0.5f + 0.1f, tz = LAMP_Z + 0.2f;
 
   for (;;) {
+    perfFrameTop();
     unsigned long long now = sceKernelGetSystemTimeWide();
     float dt = (float)(now - last) * 1e-6f; last = now;
     if (dt <= 0.f) dt = 1.f / 60.f;
     if (dt > 0.1f) dt = 0.1f;
     fps = (fps <= 0.f) ? 1.f / dt : fps + (1.f / dt - fps) * 0.05f;
+    perfMark(PB_OTHER);
 
-    /* ---- input ---- */
+    /* ---- input ----
+     * stick: walk (relative to the camera)   D-pad: orbit left/right, tilt up/down   R/L: zoom   Cross: sit / stand up */
     float ax = 0, ay = 0;
     if (M3D_KEYS->analogX > 24 || M3D_KEYS->analogX < -24) ax = M3D_KEYS->analogX / 128.f;
     if (M3D_KEYS->analogY > 24 || M3D_KEYS->analogY < -24) ay = M3D_KEYS->analogY / 128.f;
-    yaw   += ax * dt * 1.8f;
-    pitch += -ay * dt * 1.1f;
-    if (M3D_KEYS->held.left)  yaw -= dt * 1.4f;
-    if (M3D_KEYS->held.right) yaw += dt * 1.4f;
-    if (M3D_KEYS->held.up)    dist -= dt * 5.0f;
-    if (M3D_KEYS->held.down)  dist += dt * 5.0f;
-    if (M3D_KEYS->held.L) pitch += dt * 0.8f;
-    if (M3D_KEYS->held.R) pitch -= dt * 0.8f;
-    pitch = clampf(pitch, -0.15f, 1.25f);
-    dist = clampf(dist, 3.0f, 14.0f);
-
-    bool relight = false;
-    if (M3D_KEYS->pressed.cross)    { room.ceiling = !room.ceiling;     }
-    if (M3D_KEYS->pressed.square)   { room.floorLamp = !room.floorLamp; relight = true; }
-    if (M3D_KEYS->pressed.triangle) { room.tv = !room.tv;               }
-    if (M3D_KEYS->pressed.circle)   { room.lava = !room.lava;           }
+    if (M3D_KEYS->held.right) camYaw += dt * 1.8f;
+    if (M3D_KEYS->held.left)  camYaw -= dt * 1.8f;
+    if (M3D_KEYS->held.up)    camPitch += dt * 0.9f;
+    if (M3D_KEYS->held.down)  camPitch -= dt * 0.9f;
+    camPitch = clampf(camPitch, 0.05f, 1.25f);
+    if (M3D_KEYS->held.R) camDist -= dt * 6.0f;
+    if (M3D_KEYS->held.L) camDist += dt * 6.0f;
+    camDist = clampf(camDist, kDistMin, kDistMax);
+    {
+      Girl::Input gi;
+      float f = -ay, r = ax;                                   /* stick up = forward */
+      gi.dirX = sinf(camYaw) * f + cosf(camYaw) * r;
+      gi.dirZ = -cosf(camYaw) * f + sinf(camYaw) * r;
+      gi.interact = M3D_KEYS->pressed.cross;
+      girl.update(dt, gi);
+    }
     if (M3D_KEYS->pressed.select)   { hudMode = (hudMode + 1) % 3; }
     if (M3D_KEYS->pressed.start) break;
-    if (relight) scene.configureLights(room);
     if (helpTimer > 0) helpTimer -= dt;
+    perfMark(PB_INPUT);
 
     /* ---- simulation ---- */
     kirkFeedTick();
+    perfMark(PB_KIRK);
     lava.update(dt, room.lava);
+    perfMark(PB_LAVA_SIM);
 
     /* ---- render ---- */
+    /* M3D_updateScreen() starts with oslEndDrawing() (guarded, so a second call is a no-op).
+     * Calling it first separates "GPU still draining the last frame" from the vsync/flip. */
+    oslEndDrawing();
+    perfMark(PB_GPU_WAIT);
     M3D_updateScreen(RGBA(0, 0, 0, 255));
+    perfMark(PB_FLIP);
+    perfGpuHarvest();                         /* previous frame is fully finished here */
+    perfGpuBegin();
+    perfMark(PB_PROF);
     M3D_CameraSet(cam);
-    M3D_CameraSetPosition(cam, tx + dist * sinf(yaw) * cosf(pitch), ty + dist * sinf(pitch), tz + dist * cosf(yaw) * cosf(pitch));
-    M3D_CameraSetEye(cam, tx, ty, tz);
-    scene.render(cam, lava, room);
-    HudInfo hi = { hudMode, fps, helpTimer, &room };
+    {
+      /* eye = look-at point pulled back along the orbit direction, shortened until it is inside the room */
+      float tx = girl.x(), ty = girl.seated() ? kLookAtH - 0.5f : kLookAtH, tz = girl.z();
+      float dx = -sinf(camYaw) * cosf(camPitch), dy = sinf(camPitch), dz = cosf(camYaw) * cosf(camPitch);
+      float d = camDist;
+      const float pad = 0.5f;
+      if (dx > 1e-4f)  d = fminf(d, (ROOM_X1 - pad - tx) / dx);
+      if (dx < -1e-4f) d = fminf(d, (ROOM_X0 + pad - tx) / dx);
+      if (dz > 1e-4f)  d = fminf(d, (ROOM_Z1 - pad - tz) / dz);
+      if (dz < -1e-4f) d = fminf(d, (ROOM_Z0 + pad - tz) / dz);
+      if (dy > 1e-4f)  d = fminf(d, (ROOM_H - pad - ty) / dy);
+      if (dy < -1e-4f) d = fminf(d, (0.4f - ty) / dy);
+      if (d < 1.5f) d = 1.5f;
+      M3D_CameraSetPosition(cam, tx + dx * d, ty + dy * d, tz + dz * d);
+      M3D_CameraSetEye(cam, tx, ty, tz);
+    }
+    {
+      PerfContext pc;
+      pc.lights = (room.ceiling ? 1 : 0) | (room.floorLamp ? 2 : 0) | (room.tv ? 4 : 0) | (room.lava ? 8 : 0);
+      pc.yaw = camYaw; pc.pitch = camPitch; pc.dist = camDist;
+      pc.heat = lava.heat(); pc.blobs = lava.active(); pc.hudMode = hudMode;
+      pc.vramUsed = M3D_GetUsedVRAM(); pc.vramTotal = M3D_GetTotalVRAM();
+      perfContext(pc);
+    }
+    perfMark(PB_CAMERA);
+    scene.render(cam, lava, room, &girl);            /* marks sc_* buckets itself */
+    HudInfo hi = { hudMode, fps, helpTimer, &room, girl.prompt() };
     hudDraw(hi, lava, g_font0, g_font1);
+    perfGpuMark(PG_HUD, PGC_HUD);
+    perfMark(PB_HUD);
 
     M3D_ReadButtons();
+    perfMark(PB_BUTTONS);
   }
 
   kirkFeedStop();

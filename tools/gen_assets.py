@@ -269,8 +269,11 @@ def cylinder(r, h, seg=16, caps=True, col=(255, 255, 255), r2=None):
     return lathe(prof, seg, col)
 
 
-def box(sx, sy, sz, col=(255, 255, 255), uv=None, faces="all"):
-    """Flat-shaded axis aligned box centred at origin. uv: per face (u0,v0,u1,v1) dict or single rect."""
+def box(sx, sy, sz, col=(255, 255, 255), uv=None, faces="all", seg=None):
+    """Flat-shaded axis aligned box centred at origin. uv: per face (u0,v0,u1,v1) dict or single rect.
+    seg: if set, every face is cut into cells of at most this size (UVs interpolate, so the look is unchanged).
+    Needed for room-long boxes: the PSP GE drops a triangle outright when it reaches behind the camera or far outside
+    the screen, so a single 18 m triangle vanishes as soon as the viewer stands inside the room."""
     m = Mesh(); hx, hy, hz = sx / 2, sy / 2, sz / 2
     defs = {
         "+x": ((hx, -hy, hz), (hx, -hy, -hz), (hx, hy, -hz), (hx, hy, hz), (1, 0, 0)),
@@ -284,6 +287,11 @@ def box(sx, sy, sz, col=(255, 255, 255), uv=None, faces="all"):
         if faces != "all" and k not in faces: continue
         r = uv.get(k, (0, 0, 1, 1)) if isinstance(uv, dict) else (uv or (0, 0, 1, 1))
         u0, v0, u1, v1 = r
+        if seg:
+            ln = lambda p, q: float(np.linalg.norm(np.array(p, float) - np.array(q, float)))
+            nx = max(1, int(np.ceil(ln(a, b) / seg - 1e-6))); ny = max(1, int(np.ceil(ln(a, d) / seg - 1e-6)))
+            m.merge(grid_quad(a, b, c, d, nx, ny, n, col, cell_uv=False, uvrect=(u0, v0, u1, v1)))
+            continue
         i0 = m.add(a, n, (u0, v0), col); i1 = m.add(b, n, (u1, v0), col)
         i2 = m.add(c, n, (u1, v1), col); i3 = m.add(d, n, (u0, v1), col)
         m.quad(i0, i1, i2, i3)
@@ -313,13 +321,28 @@ def grid_quad(p0, p1, p2, p3, nx, ny, n, col=(255, 255, 255), cell_uv=True, uvre
 # ----------------------------------------------------------------------------
 # Textures (procedural)
 # ----------------------------------------------------------------------------
+# Textures that get hardware mip levels. M3D loads <name>_mip1.png (1/2 size) and <name>_mip2.png (1/4 size)
+# from beside <name>.png (only when the mipmap switch is on during M3D_LoadTexture; see Scene::load).
+# Level 0 is never touched; the smaller levels are an exact 2x2 box average of the level above.
+MIP_TEX = ("floor",)
+
+
+def write_mips(name, img):
+    for lvl in (1, 2):
+        img = img.reduce(2)
+        img.save(os.path.join(OUT_TEX, "%s_mip%d.png" % (name, lvl)))
+
+
 def save_tex(name, arr, alpha=None):
     arr = np.clip(arr, 0, 255).astype(np.uint8)
     if alpha is not None:
         rgba = np.dstack([arr, np.clip(alpha, 0, 255).astype(np.uint8)])
-        Image.fromarray(rgba, "RGBA").save(os.path.join(OUT_TEX, name + ".png"))
+        img = Image.fromarray(rgba, "RGBA")
     else:
-        Image.fromarray(arr, "RGB").save(os.path.join(OUT_TEX, name + ".png"))
+        img = Image.fromarray(arr, "RGB")
+    img.save(os.path.join(OUT_TEX, name + ".png"))
+    if name in MIP_TEX:
+        write_mips(name, img)
 
 
 def smooth_noise(h, w, cell_y, cell_x):
@@ -648,15 +671,18 @@ def build_ceiling():
     return m
 
 
+TRIM_SEG = 1.0   # cell size for the room-long trim boxes (see box())
+
+
 def build_trim():
     m = Mesh(); ex = 0.12
     # baseboards + crown (boxes hugging walls)
     for (cx, cz, sx, sz) in ((0, RZ0 + ex / 2, RX1 - RX0, ex), (0, RZ1 - ex / 2, RX1 - RX0, ex), (RX0 + ex / 2, 0, ex, RZ1 - RZ0), (RX1 - ex / 2, 0, ex, RZ1 - RZ0)):
-        m.merge(box(sx, 0.42, sz).xform(T(cx, 0.21, cz)))
-        m.merge(box(sx + (0.1 if sx < 1 else 0), 0.22, sz + (0.1 if sz < 1 else 0)).xform(T(cx, RH - 0.11, cz)))
+        m.merge(box(sx, 0.42, sz, seg=TRIM_SEG).xform(T(cx, 0.21, cz)))
+        m.merge(box(sx + (0.1 if sx < 1 else 0), 0.22, sz + (0.1 if sz < 1 else 0), seg=TRIM_SEG).xform(T(cx, RH - 0.11, cz)))
     # ceiling beams across x
     for z in (-5.0, -1.0, 3.0):
-        m.merge(box(RX1 - RX0, 0.34, 0.5).xform(T(0, RH - 0.17, z)))
+        m.merge(box(RX1 - RX0, 0.34, 0.5, seg=TRIM_SEG).xform(T(0, RH - 0.17, z)))
     return m
 
 

@@ -26,15 +26,43 @@ kirk-rng kernel helper     ->  kcall.prx, kirk_trng_bulk() syscall  (kernel/, kc
 ## Controls
 | Input | Action |
 |---|---|
-| Analog stick | orbit camera (yaw/pitch) |
-| D-pad left/right | orbit; up/down zoom |
-| L / R | camera tilt up / down |
-| Cross | ceiling pendant light |
-| Square | floor lamp (otherwise dim moonlight) |
-| Triangle | CRT television (blue glow) |
-| Circle | lava lamp heater (turning it off lets the wax cool and sink) |
+| Analog stick | walk (relative to the camera); she turns to face the way you push |
+| D-pad left / right | orbit the camera around her |
+| D-pad up / down | raise / lower the camera |
+| R / L | camera closer / farther |
+| Cross | sit down on the couch (when close to it) / stand up again |
 | Select | HUD: full / compact / off |
 | Start | quit |
+
+All four room lights (ceiling, floor lamp, TV, lava lamp) are on and stay on until the girl can operate the switches herself. `RoomState` and `Scene::configureLights` are unchanged for that purpose.
+
+## The player character
+A late-1970s anime schoolgirl (big round eyes with a cel-shaded iris, bangs, twin tails with ribbons, pointed-collar
+blouse with a red ribbon tie, pleated skirt, knee socks, Mary Janes). She is one M3D skinned actor:
+`assets/girl/girl.m3a` + `girl.png`, produced by `python3 tools/gen_girl.py` (numpy + Pillow; `build.sh` runs it when
+the files are missing). Everything - mesh, skeleton, animation, texture, furniture colliders - is generated, so
+proportions, poses and the face can be changed in that script.
+
+* **Budget:** ~9.4k triangles, 26 bones, 38 bone-pair draw calls, plus an ink outline pass that draws them again.
+  `--detail 0.8` trims the ring counts; `GIRL_OUTLINE` of 0 (the loader's `outline` argument) drops the second pass.
+* **Clips** (frame ranges of the one file, played with `M3D_SkinnedActorConfig`): idle, walk (8 keys, speed tied to the
+  stride length), sit down, sit idle (legs dangling off the big couch), stand up. 31 of the 32 allowed keyframes.
+  Non-looping clips carry one duplicate last frame because M3D reads one frame past a clip's end.
+* **Sitting:** Cross within ~1.6 units of the front of a cushion. She turns to face +X, the position is eased onto the cushion while the
+  sit clip plays, and the stand-up clip eases her out to the nearer end of the couch (the gap to the coffee table is
+  too narrow). Seat and exit points are in the generated `app/girl_layout.h`.
+* **Collision:** she is a circle on the floor against the couch, credenza, TV cabinet, bookshelf, floor lamp, plant pot
+  (bounds read from the generated PLY models) and the coffee table, plus the walls.
+* **Camera:** third person, orbiting her upper body, pulled in so it never leaves the room.
+* **Scale:** authored in metres, drawn at `GIRL_SCALE` (2.4 world units per metre) so she fits the oversized furniture.
+* **Texture:** 256x256, 8-bit palette (`COLOR_T8`, 64 KB); face painted 128x128, flat colour swatches for the rest. Loaded
+  after everything else, so it only takes VRAM that is left over. No mip levels for her.
+
+M3D skinned-actor facts this relies on (from AMGLib/AMG_ModelAnim.cpp): one texture per actor, <= 32 bones and
+<= 32 keyframes, one bone per vertex and <= 2 bones per triangle (checked by the generator), bone 0 translation is
+applied in world axes and unscaled (so only its Y is animated and pre-multiplied by `GIRL_SCALE`), skin weights of 255
+are read by the GE as 255/128 (everything draws ~2x too big; `GIRL_WEIGHT_GAIN` cancels it), and the GE does not
+renormalise normals (so stored normals have length 1/`GIRL_SCALE`).
 
 ## Build (WSL2 / Linux with PSPDEV)
 ```sh
@@ -52,6 +80,46 @@ M3D is vendored in `third_party/M3D`; nothing needs installing into the SDK.
 
 Assets are pre-generated in `assets/`. Regenerate with `python3 tools/gen_assets.py` (numpy + Pillow).
 
+## Profiling (CPU cost centers + GPU cost per model)
+Once a second the run log gets a CPU line and two GPU lines. Every group of numbers adds up to its total.
+
+```
+[KLL-DIAG] perf: t=3s fps=30.0 | ms/frame: total=33.37 other=… input=… kirk=… lava_sim=… gpu_wait=… flip=… prof=… camera=… sc_lights=… sc_solid=… sc_emissive=… sc_lava=… sc_trans=… hud=… buttons=… log=… | worst=… | models=… rects=… texts=… | lights=1011 cam=yaw/pitch/dist heat=… blobs=… hud=… vram=used/total
+[KLL-DIAG] gpu: busy=… ms/frame (frames=… dropped=…) | by class: pre=… solid=… emissive=… lava=… trans=… hud=… | lights=1011 cam=… heat=… blobs=…
+[KLL-DIAG] gpu top ms/frame (sum=…): floor=… wall_back=… … rest=…
+```
+* CPU buckets: `sc_*` / `hud` are CPU time spent building the display list; `gpu_wait` is the CPU idling while the GPU
+  finishes the frame's list; `flip` is vblank wait + swap + clear; `prof` is the profiler's own work.
+* GPU lines: a GE signal marker is placed after every draw and its interrupt callback timestamps when the GPU reached it,
+  so the gap between markers is that draw's GPU time on the real, pipelined frame (nothing is drained or serialised).
+  `busy` is first marker to last marker (the frame's clear is queued before the first marker and is not included).
+  `lights=` is ceiling, floor lamp, TV, lava lamp (1 = on): toggle a light and compare the per-model numbers.
+* At startup the log also gets a `model:` table with vertices, triangles and whether lighting applies to each model.
+
+## Texture mip levels (floor only)
+The 256x256 floor texture is minified heavily at grazing angles, which is slow on the PSP's small texture cache. It has two
+extra mip levels, 128x128 and 64x64, stored as `assets/tex/floor_mip1.png` and `floor_mip2.png` (an exact 2x2 box average of
+the level above; `tools/gen_assets.py` writes them, see `MIP_TEX`). Level 0 is untouched. On the device this took the floor
+from 12-26 ms to 3-5 ms at the worst camera angles. Walls and rug did not improve with mips (they are cheap face-on), so they
+have none.
+
+M3D only uses mip levels when the mipmap switch is on *during* `M3D_LoadTexture` **and** the two files sit beside the PNG;
+if either is missing it silently loads without mips. `Scene::load` switches it on per texture (`TexDef::mip`); `main.cpp`
+sets the draw-time bias to 0.0 (no extra blur).
+
+## Texture load order (VRAM priority)
+VRAM is full, so each texture goes in VRAM only if it still fits when it loads, otherwise in slower main RAM. `kLoadOrder` in
+`app/scene.cpp` therefore loads the big, widely drawn textures first (floor, walls, rug), then the textures of the heavily drawn
+models (couch, teak, brass, pillows, books, lava lamp liquid and blobs), then the small ones, and the large textures of cheap
+models (art, TV screen) last. Only the order changed: no texture is smaller or different.
+
+## Long trim boxes are subdivided
+The PSP GE drops a triangle outright when it reaches behind the camera or far outside the screen. The ceiling beams and the
+baseboards/crown were single 18 m (and 15 m) boxes, fine from outside the room but gone once the viewer stands inside it. `box()` in
+`tools/gen_assets.py` now takes `seg`, and `build_trim()` cuts those boxes into cells of at most 1 m (`TRIM_SEG`). UVs interpolate across
+the cells, so the look is identical; only `assets/models/trim.ply` changed (264 -> 3064 vertices). Other long boxes (credenza 7.4 m,
+bookshelf, couch) are not subdivided; if one of them vanishes at close range, pass `seg=` to its `box()` call.
+
 ## STATUS: NOT built or run on a PSP
 No PSP toolchain or hardware is available in the current environment, so this revision has not been compiled or tested on hardware. `build.sh` passed `bash -n`.
 Things most likely to need a tweak on first run:
@@ -61,7 +129,8 @@ Things most likely to need a tweak on first run:
 3. **Lighting** - uses `sceGuLightAtt` for distance falloff on top of M3D's lights; if it misbehaves, configure with
    `-DKIRK_LAVA_NO_LIGHT_ATT=ON`.
 4. KIRK draws cost ~140-200 us each; the feed is throttled to ~100 draws/s (`KIRK_FEED_BURST`, `KIRK_FEED_SLEEP_US`); the HUD shows the measured rate. Font metrics for the HUD are assumed (Font1 16 px, Font0 8 px).
-5. Performance (~16k static triangles, 4 lights) is untested; ASCII PLY loading may take several seconds.
+5. **The character is entirely untested on the device.** Most likely to need a tweak: (a) size - if she is half the intended height set `GIRL_WEIGHT_GAIN` to 1.0 (generator constant `WEIGHT_GAIN`); (b) brightness - stored normal length is `NORMAL_LEN` in `gen_girl.py`; (c) `COLOR_T8` texture loading of the paletted PNG (the M3D demo does the same for its fox); (d) the .m3a is ~2.4 MB of text and takes a few seconds to load; (e) animation pops when a clip starts mid-interpolation, because M3D does not expose resetting the interpolation phase; (f) cost: ~28k lit + 28k outline vertices on top of the room.
+6. The load order is untested on the device. ASCII PLY loading may take several seconds.
 
 ## Licences
 kirk-rng parts: MIT (c) m-c/d (`LICENSE.md`). M3D / OSLib: see `third_party/M3D/LICENSE.md` (GPLv2 text) and
