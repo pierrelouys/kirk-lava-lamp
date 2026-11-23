@@ -37,26 +37,29 @@ kirk-rng kernel helper     ->  kcall.prx, kirk_trng_bulk() syscall  (kernel/, kc
 All four room lights (ceiling, floor lamp, TV, lava lamp) are on and stay on until the girl can operate the switches herself. `RoomState` and `Scene::configureLights` are unchanged for that purpose.
 
 ## The player character
-A late-1970s anime schoolgirl (big round eyes with a cel-shaded iris, bangs, twin tails with ribbons, pointed-collar
-blouse with a red ribbon tie, pleated skirt, knee socks, Mary Janes). She is one M3D skinned actor:
-`assets/girl/girl.m3a` + `girl.png`, produced by `python3 tools/gen_girl.py` (numpy + Pillow; `build.sh` runs it when
-the files are missing). Everything - mesh, skeleton, animation, texture, furniture colliders - is generated, so
-proportions, poses and the face can be changed in that script.
+Built to the approved concept sketch: about 6.5 heads tall, dark-green faceted hair with choppy bangs, side locks and
+low twin tails tied with orange-red bows, navy eyes with a tall pupil and a heavy upper lid, big flat pointed collar,
+thin dark-red ribbon tie, cream long-sleeved blouse, high-waisted blue A-line skirt (no pleats), cream knee socks,
+brown loafers. She is one M3D skinned actor: `assets/girl/girl.m3a` + `girl.png`, produced by `python3 tools/gen_girl.py`
+(numpy + Pillow; `build.sh` runs it when the files are missing). Mesh, skeleton, animation, texture and furniture
+colliders are all generated, so the design can be changed in that script.
 
-* **Budget:** ~9.4k triangles, 26 bones, 38 bone-pair draw calls, plus an ink outline pass that draws them again.
-  `--detail 0.8` trims the ring counts; `GIRL_OUTLINE` of 0 (the loader's `outline` argument) drops the second pass.
-* **Clips** (frame ranges of the one file, played with `M3D_SkinnedActorConfig`): idle, walk (8 keys, speed tied to the
-  stride length), sit down, sit idle (legs dangling off the big couch), stand up. 31 of the 32 allowed keyframes.
-  Non-looping clips carry one duplicate last frame because M3D reads one frame past a clip's end.
-* **Sitting:** Cross within ~1.6 units of the front of a cushion. She turns to face +X, the position is eased onto the cushion while the
-  sit clip plays, and the stand-up clip eases her out to the nearer end of the couch (the gap to the coffee table is
-  too narrow). Seat and exit points are in the generated `app/girl_layout.h`.
-* **Collision:** she is a circle on the floor against the couch, credenza, TV cabinet, bookshelf, floor lamp, plant pot
-  (bounds read from the generated PLY models) and the coffee table, plus the walls.
+* **Head:** the most detailed part - skull with face relief (nose, lips, brow ridge, eye hollows), real ears, and the
+  upper lids, lid flicks and lashes as geometry in front of the painted eye. Face texture is 256x256 on a 512x256
+  8-bit atlas (128 KB; it will usually land in main RAM). Hair is flat-shaded clumps whose facet tones are baked from
+  the facet's orientation.
+* **Budget:** ~11.5k triangles (well over the 1.3k target - nothing is simplified yet), 26 bones, 38 bone-pair draw
+  calls, plus the ink outline pass. Simplifying is a later step.
+* **Clips** (frame ranges of the one file): idle, walk (speed tied to the stride), sit down, sit idle (legs dangling
+  off the big couch), stand up. 31 of the 32 allowed keyframes.
+* **Sitting:** Cross within ~1.6 units of the front of a cushion. She turns to face +X, is eased onto the cushion while
+  the sit clip plays, and stands up at the nearer end of the couch. Seat and exit points are in `app/girl_layout.h`.
+* **Collision:** circle on the floor vs couch, credenza, TV cabinet, bookshelf, floor lamp, plant pot, coffee table
+  and the walls.
 * **Camera:** third person, orbiting her upper body, pulled in so it never leaves the room.
-* **Scale:** authored in metres, drawn at `GIRL_SCALE` (2.4 world units per metre) so she fits the oversized furniture.
-* **Texture:** 256x256, 8-bit palette (`COLOR_T8`, 64 KB); face painted 128x128, flat colour swatches for the rest. Loaded
-  after everything else, so it only takes VRAM that is left over. No mip levels for her.
+* **Scale:** authored in metres, drawn at `GIRL_SCALE` (2.4 world units per metre).
+* **Bone rotations** are written the way M3D's Blender exporter writes them (x, y, z negated): M3D applies the inverse
+  of each stored quaternion.
 
 M3D skinned-actor facts this relies on (from AMGLib/AMG_ModelAnim.cpp): one texture per actor, <= 32 bones and
 <= 32 keyframes, one bone per vertex and <= 2 bones per triangle (checked by the generator), bone 0 translation is

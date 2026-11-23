@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Generator for the player character (late-1970s anime schoolgirl) of KIRK LAVA LAMP.
 
@@ -11,7 +10,7 @@ Usage:   python3 tools/gen_girl.py [--preview DIR] [--detail 1.0]
 Needs:   numpy, Pillow  (the furniture bounds are read from assets/models/*.ply, so run gen_assets.py first)
 
 Conventions (M3D / AMGLib): Y up, -Z is the character's front, +X is her right, CCW front faces.
-The model is authored in metres (feet at y=0, 1.48 m tall).  The game scales it by GIRL_SCALE (world units per metre).
+The model is authored in metres (feet at y=0, 1.50 m tall, about 6.5 heads).  The game scales it by GIRL_SCALE (world units per metre).
 
 How M3D's skinned actors work (read from AMGLib/AMG_ModelAnim.cpp), and what this file does about it:
   * one texture per actor (<model>.png beside the .m3a), at most 32 bones and 32 keyframes per file;
@@ -39,11 +38,12 @@ OUTLINE_WORLD = 0.028             # ink outline thickness in world units
 NORMAL_LEN = 1.0 / GIRL_SCALE     # stored normal length: the GE does not renormalise, and the model matrix scales it
 DETAIL = 1.0                      # multiplies ring / segment counts (triangle budget knob)
 
-SKIN = (247, 214, 190)
-HAIR_BASE = (150, 66, 44)
-HAIR_SHADE = (104, 40, 28)
-HAIR_LIGHT = (204, 112, 74)
-INK = (58, 28, 24)
+SKIN = (244, 204, 164)
+SKIN_SH = (226, 176, 136)
+HAIR_BASE = (30, 66, 56)
+HAIR_SHADE = (16, 40, 36)
+HAIR_LIGHT = (52, 100, 84)
+INK = (52, 30, 26)
 
 def dcount(n, lo=3):
     return max(lo, int(round(n * DETAIL)))
@@ -115,13 +115,23 @@ class Acc:
     """All parts of the character. Normals are smoothed inside one add() call, never across calls."""
     def __init__(self):
         self.P = []; self.N = []; self.UV = []; self.B = []; self.T = []; self.n = 0; self.names = []
-    def add(self, P, T, UV, B, name="", normals=None):
+    def add(self, P, T, UV, B, name="", normals=None, flat=False, shade=None):
+        """flat=True gives every triangle its own vertices and its face normal (faceted look);
+        shade(face_normal) -> (u, v) then picks the swatch for that facet (baked cel tones)."""
         P = np.asarray(P, float); T = np.asarray(T, int)
         UV = np.asarray(UV, float)
         if UV.ndim == 1: UV = np.tile(UV, (len(P), 1))
         B = np.asarray(B, int)
         if B.ndim == 0: B = np.full(len(P), int(B))
-        if normals is None:
+        if flat:
+            fn = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+            fn = normalize(fn)
+            P2 = P[T].reshape(-1, 3); N2 = np.repeat(fn, 3, axis=0); B2 = B[T].reshape(-1)
+            if shade is not None: UV2 = np.repeat(np.array([shade(n) for n in fn]), 3, axis=0)
+            else: UV2 = UV[T].reshape(-1, 2)
+            T2 = np.arange(len(T) * 3).reshape(-1, 3)
+            P, N, UV, B, T = P2, N2, UV2, B2, T2
+        elif normals is None:
             N = np.zeros_like(P)
             fn = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
             for k in range(3): np.add.at(N, T[:, k], fn)
@@ -156,7 +166,7 @@ def orient_out(P, T, centres):
     T[flip] = T[flip][:, [0, 2, 1]]
     return T
 
-def loft(rings, bones, uv, name, acc, cap_start=False, cap_end=False, wrap=True, centres=None):
+def loft(rings, bones, uv, name, acc, cap_start=False, cap_end=False, wrap=True, centres=None, flat=False, shade=None):
     """rings: (nr, nu, 3). bones: per ring (nr,) or per vertex (nr,nu) or int. uv: (nr,nu,2) or (2,)."""
     rings = np.asarray(rings, float); nr, nu, _ = rings.shape
     P = rings.reshape(-1, 3)
@@ -186,237 +196,8 @@ def loft(rings, bones, uv, name, acc, cap_start=False, cap_end=False, wrap=True,
     if extraP:
         P = np.vstack([P, np.array(extraP)]); UV = np.vstack([UV, np.array(extraUV)]); B = np.concatenate([B, np.array(extraB)])
         T = np.vstack([T, np.array(extraT)])
-    acc.add(P, T, UV, B, name)
+    acc.add(P, T, UV, B, name, flat=flat, shade=shade)
 
-# ----------------------------------------------------------------------------------------------
-# skeleton: (name, parent, rest pivot x, y, z)   - parents always come before their children
-# ----------------------------------------------------------------------------------------------
-BONES = [
-    ("root",     -1, (0.000, 0.780, 0.000)),   # 0  hips; translates (Y only) and rotates the whole body
-    ("spine",     0, (0.000, 0.860, 0.000)),   # 1
-    ("chest",     1, (0.000, 0.990, 0.000)),   # 2
-    ("neck",      2, (0.000, 1.130, 0.000)),   # 3
-    ("head",      3, (0.000, 1.200, 0.005)),   # 4
-    ("pigL_a",    4, (-0.118, 1.275, 0.035)),  # 5  twin tail, left (her left = -X)
-    ("pigL_b",    5, (-0.134, 1.150, 0.045)),  # 6
-    ("pigR_a",    4, (0.118, 1.275, 0.035)),   # 7
-    ("pigR_b",    7, (0.134, 1.150, 0.045)),   # 8
-    ("armL_up",   2, (-0.150, 1.085, 0.000)),  # 9
-    ("armL_lo",   9, (-0.185, 0.825, 0.000)),  # 10
-    ("handL",    10, (-0.205, 0.585, 0.005)),  # 11
-    ("armR_up",   2, (0.150, 1.085, 0.000)),   # 12
-    ("armR_lo",  12, (0.185, 0.825, 0.000)),   # 13
-    ("handR",    13, (0.205, 0.585, 0.005)),   # 14
-    ("thighL",    0, (-0.078, 0.740, 0.000)),  # 15
-    ("shinL",    15, (-0.082, 0.400, 0.000)),  # 16
-    ("footL",    16, (-0.085, 0.085, 0.000)),  # 17
-    ("thighR",    0, (0.078, 0.740, 0.000)),   # 18
-    ("shinR",    18, (0.082, 0.400, 0.000)),   # 19
-    ("footR",    19, (0.085, 0.085, 0.000)),   # 20
-    ("skirtF",    0, (0.000, 0.800, 0.000)),   # 21 skirt panels swing about the waist
-    ("skirtL",    0, (0.000, 0.800, 0.000)),   # 22
-    ("skirtB",    0, (0.000, 0.800, 0.000)),   # 23
-    ("skirtR",    0, (0.000, 0.800, 0.000)),   # 24
-    ("tie",       2, (0.000, 1.070, -0.075)),  # 25 ribbon tails
-]
-BI = {b[0]: i for i, b in enumerate(BONES)}
-NB = len(BONES)
-assert NB <= 32
-
-# ----------------------------------------------------------------------------------------------
-# texture atlas layout (256 x 256, 8-bit palette)
-#   face      x 0..127   y 0..127      painted face, planar projection of the head front
-#   hair cap  x 128..191 y 0..63       vertical ramp: u const, v = height on the hair cap  (angel ring)
-#   hair tail x 192..255 y 0..63       u = across the strand, v = along it
-#   swatches  y 128..255, 8x8 px cells: flat colours; UV = cell centre
-# ----------------------------------------------------------------------------------------------
-TEX = 256
-FACE_Y_TOP, FACE_Y_BOT = 1.41, 1.20      # head heights covered by the face square
-FACE_HALF_W = 0.105
-
-def face_uv(x, y):
-    px = (FACE_HALF_W - x) / (2 * FACE_HALF_W) * 124 + 2        # +x (her right) is the viewer's left -> image left
-    py = (FACE_Y_TOP - y) / (FACE_Y_TOP - FACE_Y_BOT) * 124 + 2
-    px = np.clip(px, 2, 126); py = np.clip(py, 2, 126)
-    return np.stack([px / TEX, py / TEX], axis=-1)
-
-SWATCHES = [
-    ("skin", SKIN), ("skin_shade", (236, 196, 172)), ("blouse", (248, 246, 240)), ("cuff", (240, 238, 232)),
-    ("ribbon", (198, 44, 50)), ("ribbon_dark", (150, 30, 38)), ("skirt", (48, 76, 140)), ("skirt_dark", (36, 58, 112)),
-    ("sock", (244, 244, 240)), ("sock_band", (48, 76, 140)), ("shoe", (84, 48, 38)), ("sole", (44, 30, 28)),
-    ("bow", (240, 128, 44)), ("bow_dark", (196, 90, 24)), ("button", (228, 218, 196)), ("lip", (232, 132, 128)),
-]
-SW_INDEX = {n: i for i, (n, _) in enumerate(SWATCHES)}
-def swatch_uv(name):
-    i = SW_INDEX[name]; c, r = i % 32, i // 32
-    return np.array([(c * 8 + 4) / TEX, (128 + r * 8 + 4) / TEX])
-
-HAIR_CAP_V0, HAIR_CAP_V1 = 1.50, 1.15   # heights mapped to v=0..1 of the cap ramp
-def hair_cap_uv(y):
-    t = np.clip((HAIR_CAP_V0 - y) / (HAIR_CAP_V0 - HAIR_CAP_V1), 0, 1)
-    return np.stack([np.full_like(t, 160 / TEX), (2 + t * 60) / TEX], axis=-1)
-
-def hair_tail_uv(across, along):
-    """across, along in 0..1"""
-    across = np.clip(across, 0, 1); along = np.clip(along, 0, 1)
-    return np.stack([(194 + across * 60) / TEX, (2 + along * 60) / TEX], axis=-1)
-
-def _mix(a, b, t):
-    return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
-
-def paint_hair_ramps(img):
-    px = img.load()
-    # cap ramp (top = crown). two-step cel highlight band, darker towards the hem
-    stops = [(0.00, HAIR_SHADE), (0.10, HAIR_SHADE), (0.11, HAIR_BASE), (0.22, HAIR_BASE), (0.23, HAIR_LIGHT), (0.30, HAIR_LIGHT),
-             (0.31, _mix(HAIR_LIGHT, HAIR_BASE, 0.5)), (0.36, _mix(HAIR_LIGHT, HAIR_BASE, 0.5)), (0.37, HAIR_BASE),
-             (0.70, HAIR_BASE), (0.71, HAIR_SHADE), (1.00, _mix(HAIR_SHADE, (70, 26, 20), 0.6))]
-    for y in range(64):
-        t = y / 63.0
-        col = stops[0][1]
-        for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
-            if t0 <= t <= t1:
-                col = c0 if t1 - t0 < 0.015 else _mix(c0, c1, (t - t0) / (t1 - t0)); break
-        for x in range(128, 192): px[x, y] = col
-    # tail strands: u across (stripe highlight on the lit side), v along (darker at the tip)
-    for y in range(64):
-        tv = y / 63.0
-        for x in range(192, 256):
-            tu = (x - 192) / 63.0
-            base = HAIR_BASE
-            if tu > 0.62 and tu < 0.84 and 0.05 < tv < 0.85: base = HAIR_LIGHT
-            elif tu > 0.84: base = HAIR_SHADE
-            if tv > 0.80: base = _mix(base, HAIR_SHADE, min(1, (tv - 0.80) / 0.2))
-            px[x, y] = base
-
-def paint_face(size=128, ss=4):
-    from PIL import ImageChops
-    W = size * ss
-    img = Image.new("RGBA", (W, W), SKIN + (255,))
-    def P(x, y):   # metres -> supersampled pixel
-        return ((FACE_HALF_W - x) / (2 * FACE_HALF_W) * 124 + 2) * ss, ((FACE_Y_TOP - y) / (FACE_Y_TOP - FACE_Y_BOT) * 124 + 2) * ss
-    def pts(arr): return [P(x, y) for x, y in arr]
-    def layer(): return Image.new("RGBA", (W, W), (0, 0, 0, 0))
-    def stroke(d, poly, w0, w1, col):
-        """variable-width stroke along polyline (metres), widths in metres"""
-        n = len(poly)
-        left = []; right = []
-        for i, (x, y) in enumerate(poly):
-            a = poly[max(i - 1, 0)]; b = poly[min(i + 1, n - 1)]
-            tx, ty = b[0] - a[0], b[1] - a[1]; l = math.hypot(tx, ty) or 1
-            nx, ny = -ty / l, tx / l
-            w = lerp(w0, w1, i / max(n - 1, 1)) * 0.5
-            left.append((x + nx * w, y + ny * w)); right.append((x - nx * w, y - ny * w))
-        d.polygon(pts(left + right[::-1]), fill=col)
-        for (x, y) in (poly[0], poly[-1]):
-            r = (w0 if (x, y) == poly[0] else w1) * 0.5
-            cx, cy = P(x, y); rr = r * (2 * 124 / (2 * FACE_HALF_W) / 2) * ss / 1.0
-            d.ellipse([cx - r * 600 * ss / 4 * 0.5 * 2, cy - r * 600 * ss / 4 * 0.5 * 2, cx + r * 600 * ss / 4 * 0.5 * 2, cy + r * 600 * ss / 4 * 0.5 * 2], fill=col)
-    def ell(cx, cy, rx, ry, rot=0.0, n=64, ex=2.0):
-        out = []
-        for k in range(n):
-            t = 2 * math.pi * k / n
-            c, s = math.cos(t), math.sin(t)
-            x = rx * math.copysign(abs(c) ** (2 / ex), c); y = ry * math.copysign(abs(s) ** (2 / ex), s)
-            xr = x * math.cos(rot) - y * math.sin(rot); yr = x * math.sin(rot) + y * math.cos(rot)
-            out.append((cx + xr, cy + yr))
-        return out
-    px_per_m = 124 / (2 * FACE_HALF_W) * ss
-    # ---- blush (soft)
-    bl = Image.new("RGBA", (W, W), (240, 138, 140, 0)); bd = ImageDraw.Draw(bl)
-    for s in (-1, 1):
-        bd.polygon(pts(ell(s * 0.064, 1.280, 0.027, 0.0135)), fill=(240, 138, 140, 150))
-    bl = bl.filter(ImageFilter.GaussianBlur(2.2 * ss))
-    img = Image.alpha_composite(img, bl)
-    d = ImageDraw.Draw(img)
-    for s in (-1, 1):
-        cx, cy = s * 0.0475, 1.3205
-        rot = -s * math.radians(-7)          # outer corner a little lower (gentle droop)
-        # eye aperture mask
-        outline = ell(cx, cy, 0.0295, 0.0345, rot, 80, 2.35)
-        m = Image.new("L", (W, W), 0); ImageDraw.Draw(m).polygon(pts(outline), fill=255)
-        ly = layer(); ld = ImageDraw.Draw(ly)
-        ld.polygon(pts(outline), fill=(255, 250, 244, 255))
-        # upper-lid shadow on the white
-        ld.polygon(pts(ell(cx, cy + 0.012, 0.031, 0.0345, rot, 80, 2.35)), fill=(226, 218, 226, 255))
-        ld.polygon(pts(ell(cx, cy - 0.0015, 0.031, 0.034, rot, 80, 2.35)), fill=(255, 250, 244, 255)) if False else None
-        # iris with a cel-shaded vertical gradient
-        ir = 0.0262; icx, icy = cx - s * 0.0012, cy - 0.0025
-        iris = layer(); idr = ImageDraw.Draw(iris)
-        bands = [(0.00, (22, 30, 60)), (0.30, (30, 52, 104)), (0.52, (52, 98, 160)), (0.74, (96, 158, 204)), (0.90, (150, 206, 228))]
-        for yy in range(int(-ir * 1.05 * px_per_m), int(ir * 1.05 * px_per_m)):
-            t = (yy / px_per_m + ir) / (2 * ir)
-            col = bands[0][1]
-            for (tb, cb), (tb2, cb2) in zip(bands, bands[1:]):
-                if tb <= t <= tb2: col = _mix(cb, cb2, (t - tb) / (tb2 - tb)); break
-            if t > bands[-1][0]: col = bands[-1][1]
-            cxp, cyp = P(icx, icy)
-            idr.line([(cxp - ir * px_per_m * 1.1, cyp + yy), (cxp + ir * px_per_m * 1.1, cyp + yy)], fill=col + (255,), width=2)
-        im = Image.new("L", (W, W), 0); ImageDraw.Draw(im).polygon(pts(ell(icx, icy, ir, ir * 1.04, 0, 60)), fill=255)
-        iris.putalpha(ImageChops.multiply(iris.getchannel("A"), im))
-        ly = Image.alpha_composite(ly, iris)
-        ld = ImageDraw.Draw(ly)
-        ld.polygon(pts(ell(icx, icy - 0.0035, 0.0112, 0.0125, 0, 40)), fill=(14, 16, 32, 255))                       # pupil
-        ld.line(pts(ell(icx, icy, ir, ir * 1.04, 0, 60) + [ell(icx, icy, ir, ir * 1.04, 0, 60)[0]]), fill=(18, 22, 46, 255), width=int(0.0018 * px_per_m))
-        ld.polygon(pts(ell(icx - s * 0.0075, icy + 0.0125, 0.0082, 0.0092, 0, 40)), fill=(255, 255, 255, 255))     # big highlight
-        ld.polygon(pts(ell(icx + s * 0.0100, icy - 0.0105, 0.0036, 0.0036, 0, 24)), fill=(255, 255, 255, 235))     # small highlight
-        ld.polygon(pts(ell(icx + s * 0.0035, icy + 0.0185, 0.0022, 0.0022, 0, 16)), fill=(255, 255, 255, 220))
-        ly.putalpha(ImageChops.multiply(ly.getchannel("A"), m))
-        img = Image.alpha_composite(img, ly)
-        d = ImageDraw.Draw(img)
-        # upper lid: thick, heavier towards the outer corner, flicking up past it; plus lashes
-        top = [p for p in outline]
-        # take the upper half, ordered from inner to outer corner
-        rr = [(x - cx, y - cy) for x, y in top]
-        up = sorted([(x, y) for x, y in rr if y > -0.004 * 0 + 0.0 - 0.0 and True], key=lambda p: p[0] * s * -1)
-        upper = sorted([(x, y) for x, y in rr if y >= -0.002], key=lambda p: -p[0] * s)   # inner (towards nose) first
-        upper = [(cx + x, cy + y) for x, y in upper]
-        stroke(d, upper, 0.0030, 0.0072, INK + (255,))
-        ox, oy = upper[-1]
-        stroke(d, [(ox, oy), (ox + s * 0.0045, oy + 0.0025), (ox + s * 0.0100, oy + 0.0075)], 0.0050, 0.0012, INK + (255,))
-        for k, (dx, dy, ln) in enumerate([(0.0, 0.0, 0.0), (0.004, 0.0075, 0.0105), (0.0085, 0.0045, 0.0100)]):
-            if k == 0: continue
-            bx, by = upper[-1 - 2 * k][0], upper[-1 - 2 * k][1]
-            stroke(d, [(bx, by), (bx + s * dx * 0.7, by + 0.0035), (bx + s * (dx + 0.002), by + ln)], 0.0030, 0.0008, INK + (255,))
-        # crease and lower lid
-        crease = [(cx + s * (-0.021 + 0.0105 * k / 8.0 * 4), cy + 0.0405 - 0.0004 * (k - 4) ** 2 - 0.0) for k in range(9)]
-        stroke(d, [(c[0], c[1]) for c in crease], 0.0009, 0.0013, (150, 96, 84, 255))
-        lower = sorted([(x, y) for x, y in rr if y <= -0.012], key=lambda p: -p[0] * s)
-        lower = [(cx + x, cy + y) for x, y in lower]
-        if len(lower) > 3: stroke(d, lower, 0.0016, 0.0010, (150, 92, 84, 255))
-        # brow
-        bro = [(s * (0.022 + 0.0545 * k / 9.0), 1.3755 + 0.0115 * math.sin(math.pi * (k / 9.0) ** 0.9) - 0.0045 * (k / 9.0) ** 2) for k in range(10)]
-        stroke(d, bro, 0.0016, 0.0026, HAIR_SHADE + (255,))
-        stroke(d, bro[3:], 0.0026, 0.0010, HAIR_SHADE + (255,))
-    # nose: two tiny nostril marks and a faint bridge shadow
-    for s in (-1, 1):
-        d.polygon(pts(ell(s * 0.0048, 1.2845, 0.0019, 0.0014, 0, 16)), fill=(176, 106, 94, 255))
-    stroke(d, [(0.0, 1.3010), (-0.0008, 1.2900), (0.0, 1.2870)], 0.0022, 0.0010, (236, 196, 172, 255))
-    # mouth: small, softly smiling
-    stroke(d, [(-0.0125, 1.2475), (-0.0055, 1.2445), (0.0, 1.2440), (0.0055, 1.2445), (0.0125, 1.2475)], 0.0014, 0.0014, (146, 62, 58, 255))
-    d.polygon(pts(ell(0.0, 1.2385, 0.0082, 0.0034, 0, 24)), fill=(236, 140, 136, 255))
-    stroke(d, [(-0.0125, 1.2475), (-0.0140, 1.2492)], 0.0012, 0.0008, (146, 62, 58, 255))
-    stroke(d, [(0.0125, 1.2475), (0.0140, 1.2492)], 0.0012, 0.0008, (146, 62, 58, 255))
-    out = img.resize((size, size), Image.LANCZOS)
-    return out.convert("RGB")
-
-def build_texture(path):
-    img = Image.new("RGB", (TEX, TEX), SKIN)
-    img.paste(paint_face(), (0, 0))
-    paint_hair_ramps(img)
-    px = img.load()
-    for i, (n, c) in enumerate(SWATCHES):
-        cx, cy = (i % 32) * 8, 128 + (i // 32) * 8
-        for y in range(8):
-            for x in range(8): px[cx + x, cy + y] = c
-    # unused texels get the skin colour so bilinear taps never pull in odd colours
-    q = img.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
-    q.save(path, optimize=True)
-    return img, q
-
-
-# ----------------------------------------------------------------------------------------------
-# geometry helpers
-# ----------------------------------------------------------------------------------------------
 def superell(n, ex):
     t = np.linspace(0, 2 * np.pi, n, endpoint=False)
     c, s = np.cos(t), np.sin(t)
@@ -431,7 +212,7 @@ def frame_along(path):
     Un = normalize(np.cross(S, T))
     return T, S, Un
 
-def sweep(path, radii, nu, bones, uvfn, name, acc, cap_start=False, cap_end=False, flat=None, ref=None, ex=2.0):
+def sweep(path, radii, nu, bones, uvfn, name, acc, cap_start=False, cap_end=False, flat=None, ref=None, ex=2.0, shade=None):
     """tube along path. radii: (n,) or (n,2) (side radius, depth radius). uvfn(i, k, nu, ang)->(u,v)."""
     path = np.asarray(path, float); n = len(path)
     radii = np.asarray(radii, float)
@@ -457,14 +238,14 @@ def sweep(path, radii, nu, bones, uvfn, name, acc, cap_start=False, cap_end=Fals
         for k in range(nu):
             UV[i, k] = uvfn(i, k, nu, 2 * math.pi * k / nu)
     centres = np.repeat(path[:, None, :], nu, axis=1).reshape(-1, 3)
-    loft(rings, bones, UV, name, acc, cap_start, cap_end, True, centres)
+    loft(rings, bones, UV, name, acc, cap_start, cap_end, True, centres, flat=bool(flat), shade=shade)
     return rings
 
 def const_uv(name):
     uv = swatch_uv(name)
     return lambda i, k, nu, a: uv
 
-def ellipsoid(c, rx, ry, rz, nu, nv, bone, uv, name, acc, rot=None, ex=2.0):
+def ellipsoid(c, rx, ry, rz, nu, nv, bone, uv, name, acc, rot=None, ex=2.0, flat=False, shade=None):
     """lat-long ellipsoid, poles on the Y axis (rotated by rot)"""
     rings = []
     for j in range(1, nv):
@@ -481,56 +262,420 @@ def ellipsoid(c, rx, ry, rz, nu, nv, bone, uv, name, acc, rot=None, ex=2.0):
     if rot is not None: rings = rings @ np.asarray(rot).T
     rings = rings + np.asarray(c)
     uvv = np.asarray(uv, float)
-    loft(rings, bone, uvv, name, acc, cap_start=True, cap_end=True, wrap=True)
+    loft(rings, bone, uvv, name, acc, cap_start=True, cap_end=True, wrap=True, flat=flat, shade=shade)
 
 # ----------------------------------------------------------------------------------------------
-# head
+# skeleton: (name, parent, rest pivot x, y, z)   - parents always come before their children
 # ----------------------------------------------------------------------------------------------
-HY = [1.205, 1.215, 1.230, 1.250, 1.280, 1.310, 1.340, 1.380, 1.420, 1.450, 1.470, 1.485, 1.490]
-HW = [0.012, 0.032, 0.054, 0.072, 0.086, 0.092, 0.094, 0.0925, 0.087, 0.074, 0.057, 0.031, 0.0]
-HZF = [-0.045, -0.063, -0.075, -0.083, -0.0875, -0.0900, -0.0905, -0.0880, -0.080, -0.066, -0.048, -0.025, 0.0]
-HZB = [0.012, 0.040, 0.062, 0.078, 0.088, 0.092, 0.093, 0.092, 0.085, 0.070, 0.052, 0.027, 0.0]
+BONES = [
+    ("root",     -1, (0.000, 0.800, 0.000)),   # 0  hips; translates (Y only) and rotates the whole body
+    ("spine",     0, (0.000, 0.930, 0.000)),   # 1
+    ("chest",     1, (0.000, 1.070, 0.000)),   # 2
+    ("neck",      2, (0.000, 1.240, 0.000)),   # 3
+    ("head",      3, (0.000, 1.275, 0.008)),   # 4
+    ("pigL_a",    4, (-0.100, 1.300, 0.048)),  # 5  twin tail, left (her left = -X)
+    ("pigL_b",    5, (-0.108, 1.230, 0.056)),  # 6
+    ("pigR_a",    4, (0.100, 1.300, 0.048)),   # 7
+    ("pigR_b",    7, (0.108, 1.230, 0.056)),   # 8
+    ("armL_up",   2, (-0.142, 1.205, 0.000)),  # 9
+    ("armL_lo",   9, (-0.172, 0.935, 0.000)),  # 10
+    ("handL",    10, (-0.196, 0.705, 0.008)),  # 11
+    ("armR_up",   2, (0.142, 1.205, 0.000)),   # 12
+    ("armR_lo",  12, (0.172, 0.935, 0.000)),   # 13
+    ("handR",    13, (0.196, 0.705, 0.008)),   # 14
+    ("thighL",    0, (-0.074, 0.800, 0.000)),  # 15
+    ("shinL",    15, (-0.079, 0.420, 0.000)),  # 16
+    ("footL",    16, (-0.082, 0.078, 0.000)),  # 17
+    ("thighR",    0, (0.074, 0.800, 0.000)),   # 18
+    ("shinR",    18, (0.079, 0.420, 0.000)),   # 19
+    ("footR",    19, (0.082, 0.078, 0.000)),   # 20
+    ("skirtF",    0, (0.000, 0.940, 0.000)),   # 21 skirt panels swing about the waist
+    ("skirtL",    0, (0.000, 0.940, 0.000)),   # 22
+    ("skirtB",    0, (0.000, 0.940, 0.000)),   # 23
+    ("skirtR",    0, (0.000, 0.940, 0.000)),   # 24
+    ("tie",       2, (0.000, 1.185, -0.078)),  # 25 ribbon tails
+]
+BI = {b[0]: i for i, b in enumerate(BONES)}
+NB = len(BONES)
+assert NB <= 32
+HIP_Y = BONES[0][2][1]
+
+# ----------------------------------------------------------------------------------------------
+# texture atlas layout (512 x 256, 8-bit palette = 128 KB)
+#   face      x 0..255, y 0..255      painted face, planar projection of the head front
+#   swatches  x 256..511, y 0..255    8x8 px flat colour cells (32 x 32): UV = cell centre
+# ----------------------------------------------------------------------------------------------
+TEX_W, TEX_H = 512, 256
+FACE_Y_TOP, FACE_Y_BOT = 1.47, 1.27      # head heights covered by the face square
+FACE_HALF_W = 0.100
+
+def face_uv(x, y):
+    px = (FACE_HALF_W - x) / (2 * FACE_HALF_W) * 250 + 3        # +x (her right) is the viewer's left -> image left
+    py = (FACE_Y_TOP - y) / (FACE_Y_TOP - FACE_Y_BOT) * 250 + 3
+    px = np.clip(px, 3, 253); py = np.clip(py, 3, 253)
+    return np.stack([px / TEX_W, py / TEX_H], axis=-1)
+
+SWATCHES = [
+    ("skin", SKIN), ("skin_shade", SKIN_SH), ("blouse", (232, 221, 199)), ("blouse_sh", (210, 198, 174)), ("collar", (251, 247, 238)), ("collar_edge", (118, 92, 80)), ("cuff", (230, 220, 198)),
+    ("ribbon", (150, 36, 42)), ("ribbon_dark", (112, 24, 32)), ("skirt", (52, 78, 142)), ("skirt_dark", (38, 58, 112)), ("skirt_lt", (66, 94, 160)),
+    ("sock", (238, 230, 210)), ("sock_sh", (214, 204, 182)), ("shoe", (94, 54, 38)), ("shoe_dk", (66, 36, 28)), ("sole", (40, 26, 22)),
+    ("bow", (216, 90, 38)), ("bow_dark", (168, 62, 26)), ("hair_dk", HAIR_SHADE), ("hair", HAIR_BASE), ("hair_lt", HAIR_LIGHT),
+    ("ink", INK), ("ear_in", (212, 150, 112)), ("band", (44, 66, 126)),
+]
+SW_INDEX = {n: i for i, (n, _) in enumerate(SWATCHES)}
+def swatch_uv(name):
+    i = SW_INDEX[name]; c, r = i % 32, i // 32
+    return np.array([(256 + c * 8 + 4) / TEX_W, (r * 8 + 4) / TEX_H])
+
+_HL = np.array([0.35, 0.80, -0.50]); _HL = _HL / np.linalg.norm(_HL)
+def hair_shade(n):
+    """baked three-tone facet colour for hair, chosen by the facet's orientation"""
+    d = float(np.dot(n, _HL))
+    return tuple(swatch_uv("hair_lt" if d > 0.38 else ("hair" if d > -0.10 else "hair_dk")))
+def tone_shade(light, mid, dark, lo=-0.10, hi=0.40):
+    def f(n):
+        d = float(np.dot(n, _HL))
+        return tuple(swatch_uv(light if d > hi else (mid if d > lo else dark)))
+    return f
+
+def _mix(a, b, t):
+    return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
+
+# ---- eye geometry in eye space (metres, x outward from the nose, y up); shared by the painter and the lid geometry
+EYE_CY = 1.372; EYE_CX = 0.0395
+EYE_INNER = (-0.0185, 0.0010); EYE_OUTER = (0.0190, -0.0035)
+def bez3_pts(a, c1, c2, b, n=40):
+    out = []
+    for i in range(n + 1):
+        t = i / n; u = 1 - t
+        out.append((u**3*a[0]+3*u*u*t*c1[0]+3*u*t*t*c2[0]+t**3*b[0], u**3*a[1]+3*u*u*t*c1[1]+3*u*t*t*c2[1]+t**3*b[1]))
+    return out
+def eye_upper(): return bez3_pts(EYE_INNER, (-0.0115, 0.0155), (0.0050, 0.0170), EYE_OUTER)
+def eye_lower(): return bez3_pts(EYE_OUTER, (0.0105, -0.0120), (-0.0085, -0.0120), EYE_INNER)
+
+def paint_face(size=256, ss=3):
+    from PIL import ImageChops
+    W = size * ss
+    img = Image.new("RGBA", (W, W), SKIN + (255,))
+    k = 250.0 / (2 * FACE_HALF_W)                  # px per metre in the 256 face image
+    def P(x, y):
+        return ((FACE_HALF_W - x) / (2 * FACE_HALF_W) * 250 + 3) * ss, ((FACE_Y_TOP - y) / (FACE_Y_TOP - FACE_Y_BOT) * 250 + 3) * ss
+    def pts(arr): return [P(x, y) for x, y in arr]
+    def layer(col=(0, 0, 0, 0)): return Image.new("RGBA", (W, W), col)
+    def stroke(d, poly, w0, w1, col):
+        n = len(poly); L = []; R = []
+        for i, (x, y) in enumerate(poly):
+            a = poly[max(i - 1, 0)]; b = poly[min(i + 1, n - 1)]
+            tx, ty = b[0] - a[0], b[1] - a[1]; l = math.hypot(tx, ty) or 1
+            nx, ny = -ty / l, tx / l; w = lerp(w0, w1, i / max(n - 1, 1)) * 0.5
+            L.append((x + nx * w, y + ny * w)); R.append((x - nx * w, y - ny * w))
+        d.polygon(pts(L + R[::-1]), fill=col)
+        for (x, y), w in ((poly[0], w0), (poly[-1], w1)):
+            cx, cy = P(x, y); r = max(w * k * ss / 2, 0.6)
+            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=col)
+    def ell(cx, cy, rx, ry, rot=0.0, n=64):
+        out = []
+        for i in range(n):
+            t = 2 * math.pi * i / n
+            x, y = rx * math.cos(t), ry * math.sin(t)
+            out.append((cx + x * math.cos(rot) - y * math.sin(rot), cy + x * math.sin(rot) + y * math.cos(rot)))
+        return out
+    d = ImageDraw.Draw(img)
+    # ---- flat cel shadows, as in the concept: under the bangs, along both cheeks, under the nose and chin
+    d.polygon(pts([(0.100, 1.470), (-0.100, 1.470), (-0.100, 1.428), (-0.052, 1.436), (0.0, 1.430), (0.052, 1.436), (0.100, 1.428)]), fill=SKIN_SH)
+    for s in (-1, 1):
+        d.polygon(pts([(s * 0.100, 1.470), (s * 0.100, 1.270), (s * 0.072, 1.270), (s * 0.079, 1.330), (s * 0.082, 1.400), (s * 0.076, 1.470)]), fill=SKIN_SH)
+    d.polygon(pts([(0.0, 1.327), (-0.0075, 1.318), (-0.004, 1.312), (0.0035, 1.314), (0.008, 1.320)]), fill=SKIN_SH)
+    d.polygon(pts([(-0.026, 1.272), (0.026, 1.272), (0.020, 1.283), (0.0, 1.288), (-0.020, 1.283)]), fill=SKIN_SH)
+    # soft blush
+    bl = layer((232, 146, 120, 0)); bd = ImageDraw.Draw(bl)
+    for s in (-1, 1): bd.polygon(pts(ell(s * 0.050, 1.328, 0.020, 0.0105)), fill=(232, 146, 120, 70))
+    bl = bl.filter(ImageFilter.GaussianBlur(3.2 * ss))
+    img = Image.alpha_composite(img, bl); d = ImageDraw.Draw(img)
+    for s in (-1, 1):
+        cx, cy = s * EYE_CX, EYE_CY
+        E = lambda pts_: [(cx + s * x, cy + y) for x, y in pts_]
+        up = E(eye_upper()); lo = E(eye_lower())
+        outline = up + lo[1:]
+        m = Image.new("L", (W, W), 0); ImageDraw.Draw(m).polygon(pts(outline), fill=255)
+        ly = layer(); ld = ImageDraw.Draw(ly)
+        ld.polygon(pts(outline), fill=(236, 228, 210, 255))                                              # eye white
+        ld.polygon(pts(E([(-0.019, 0.001), (-0.011, 0.0135), (0.005, 0.0160), (0.019, -0.0035), (0.019, 0.0), (0.006, 0.0105), (-0.010, 0.0090)])), fill=(196, 182, 166, 255))   # lid shadow on the white
+        # iris: tall ellipse, faceted lighter wedges towards the bottom
+        icx, icy, irx, iry = cx - s * 0.0010, cy + 0.0004, 0.0102, 0.0140
+        ir = layer(); idr = ImageDraw.Draw(ir)
+        idr.polygon(pts(ell(icx, icy, irx, iry, 0, 72)), fill=(30, 62, 108, 255))
+        for a0, a1, col in ((200, 250, (50, 92, 142)), (250, 300, (62, 106, 158)), (300, 340, (48, 88, 138)), (150, 200, (44, 80, 130)), (100, 150, (40, 72, 120))):
+            poly = [(icx, icy)] + [(icx + irx * 1.05 * math.cos(math.radians(a)), icy + iry * 1.05 * math.sin(math.radians(a))) for a in np.linspace(a0, a1, 10)]
+            idr.polygon(pts(poly), fill=col + (255,))
+        im = Image.new("L", (W, W), 0); ImageDraw.Draw(im).polygon(pts(ell(icx, icy, irx, iry, 0, 72)), fill=255)
+        ir.putalpha(ImageChops.multiply(ir.getchannel("A"), im))
+        ly = Image.alpha_composite(ly, ir); ld = ImageDraw.Draw(ly)
+        ld.line(pts(ell(icx, icy, irx, iry, 0, 72) + [ell(icx, icy, irx, iry, 0, 72)[0]]), fill=(14, 24, 50, 255), width=max(1, int(0.0010 * k * ss)))
+        ld.polygon(pts(ell(icx, icy - 0.0004, 0.0049, 0.0083, 0, 48)), fill=(12, 22, 44, 255))          # tall pupil
+        ld.polygon(pts(ell(icx + s * 0.0046, icy + 0.0062, 0.0042, 0.0042, 0, 32)), fill=(250, 248, 240, 255))   # big highlight (upper, outer)
+        ld.polygon(pts(ell(icx - s * 0.0046, icy - 0.0058, 0.0017, 0.0017, 0, 20)), fill=(206, 220, 230, 255))   # small one (lower, inner)
+        ly.putalpha(ImageChops.multiply(ly.getchannel("A"), m))
+        img = Image.alpha_composite(img, ly); d = ImageDraw.Draw(img)
+        # heavy upper lid with a flick at the outer end and a short one at the inner, faint lash line, crease, lower lid under the iris only
+        stroke(d, up, 0.0022, 0.0046, INK + (255,))
+        ox, oy = up[-1]
+        stroke(d, [(ox, oy), (ox + s * 0.0035, oy + 0.0006), (ox + s * 0.0085, oy + 0.0030)], 0.0034, 0.0006, INK + (255,))
+        ix, iy = up[0]
+        stroke(d, [(ix, iy), (ix - s * 0.0035, iy + 0.0012)], 0.0020, 0.0006, INK + (255,))
+        stroke(d, [(up[-9][0], up[-9][1]), (up[-9][0] + s * 0.0075, up[-9][1] + 0.0036), (up[-9][0] + s * 0.0125, up[-9][1] + 0.0046)], 0.0012, 0.0005, (92, 56, 44, 255))
+        lw = [(cx + s * (-0.0070 + 0.0140 * i / 8.0), cy - 0.0108 - 0.0018 * math.sin(math.pi * i / 8.0) * -1 * 0 - 0.0004 * math.sin(math.pi * i / 8.0)) for i in range(9)]
+        stroke(d, lw, 0.0008, 0.0008, (74, 50, 44, 255))
+        cr = [(cx + s * (-0.0150 + 0.0330 * i / 10.0), cy + 0.0205 + 0.0035 * math.sin(math.pi * i / 10.0) - 0.0035 * (i / 10.0)) for i in range(11)]
+        stroke(d, cr, 0.0006, 0.0010, (196, 146, 108, 255))
+        # brow: thin, dark green, tapering both ends
+        br = [(cx + s * (-0.0160 + 0.0450 * i / 12.0), cy + 0.0300 + 0.0050 * math.sin(math.pi * (i / 12.0) ** 0.8) - 0.0070 * (i / 12.0) ** 2) for i in range(13)]
+        stroke(d, br[:7], 0.0008, 0.0021, HAIR_SHADE + (255,)); stroke(d, br[6:], 0.0021, 0.0005, HAIR_SHADE + (255,))
+    # nose: small tick on the shadow side + nostril dot
+    stroke(d, [(0.0012, 1.346), (-0.0022, 1.331), (-0.0010, 1.323), (0.0040, 1.320)], 0.0008, 0.0014, (150, 98, 74, 255))
+    d.polygon(pts(ell(-0.0045, 1.3175, 0.0020, 0.0011, 0, 16)), fill=(168, 108, 82, 255))
+    # mouth: small, slightly open smile with a hint of teeth, pink lips
+    mouth = pts([(-0.0105, 1.2995), (-0.0040, 1.3022), (0.0040, 1.3022), (0.0105, 1.2995), (0.0070, 1.2930), (0.0, 1.2915), (-0.0070, 1.2930)])
+    d.polygon(mouth, fill=(122, 48, 50, 255))
+    d.polygon(pts([(-0.0070, 1.2998), (-0.0030, 1.3017), (0.0030, 1.3017), (0.0070, 1.2998), (0.0050, 1.2972), (-0.0050, 1.2972)]), fill=(244, 236, 222, 255))
+    d.polygon(pts([(-0.0040, 1.2938), (0.0, 1.2926), (0.0040, 1.2938), (0.0, 1.2950)]), fill=(206, 104, 98, 255))
+    stroke(d, [(-0.0118, 1.3002), (-0.0040, 1.3026), (0.0040, 1.3026), (0.0118, 1.3002)], 0.0012, 0.0012, (104, 44, 42, 255))
+    stroke(d, [(-0.0090, 1.2930), (0.0, 1.2900), (0.0090, 1.2930)], 0.0012, 0.0012, (214, 118, 108, 255))
+    out = img.resize((size, size), Image.LANCZOS)
+    return out.convert("RGB")
+
+def build_texture(path):
+    img = Image.new("RGB", (TEX_W, TEX_H), SKIN)
+    img.paste(paint_face(), (0, 0))
+    px = img.load()
+    for x in range(256, TEX_W):
+        for y in range(TEX_H): px[x, y] = SKIN
+    for i, (n, c) in enumerate(SWATCHES):
+        cx, cy = 256 + (i % 32) * 8, (i // 32) * 8
+        for y in range(8):
+            for x in range(8): px[cx + x, cy + y] = c
+    q = img.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    q.save(path, optimize=True)
+    return img, q
+
+
+# ----------------------------------------------------------------------------------------------
+# head: the most detailed part. skull + face relief, ears, real eyelid / lash geometry
+# ----------------------------------------------------------------------------------------------
+HY  = [1.270, 1.280, 1.295, 1.315, 1.340, 1.370, 1.400, 1.430, 1.455, 1.472, 1.483, 1.488]
+HW  = [0.010, 0.030, 0.050, 0.064, 0.073, 0.077, 0.079, 0.080, 0.074, 0.058, 0.032, 0.0]
+HZF = [-0.040, -0.052, -0.062, -0.068, -0.072, -0.0745, -0.074, -0.070, -0.062, -0.046, -0.026, 0.0]
+HZB = [0.0, 0.020, 0.045, 0.065, 0.078, 0.085, 0.088, 0.086, 0.076, 0.056, 0.030, 0.0]
 head_hw = spline(HY, HW); head_zf = spline(HY, HZF); head_zb = spline(HY, HZB)
+HEAD_EX = 2.4
 
-def head_point(y, ang, ex=2.5, grow=0.0):
-    """point on the head surface at height y, angle ang (0 = front (-Z), +ang towards +X)"""
-    hw = head_hw(y) + grow; zf = head_zf(y) - grow; zb = head_zb(y) + grow
+def face_relief(x, y):
+    """how far the front surface is pushed out (positive) at (x, y): nose, lips, brow ridge, eye hollows"""
+    nose = 0.0042 * math.exp(-((x / 0.0060) ** 2 + ((y - 1.322) / 0.0085) ** 2))
+    bridge = 0.0016 * math.exp(-((x / 0.0050) ** 2 + ((y - 1.352) / 0.0150) ** 2))
+    lip = 0.0020 * math.exp(-((x / 0.0100) ** 2 + ((y - 1.296) / 0.0042) ** 2))
+    chin = 0.0030 * math.exp(-((x / 0.0120) ** 2 + ((y - 1.279) / 0.0090) ** 2))
+    brow = 0.0018 * math.exp(-((abs(x) - 0.040) ** 2 / 0.020 ** 2 + ((y - 1.398) / 0.0070) ** 2))
+    hollow = 0.0
+    for s in (-1, 1):
+        hollow += 0.0013 * math.exp(-(((x - s * EYE_CX) / 0.020) ** 2 + ((y - EYE_CY) / 0.0150) ** 2))
+    return nose + bridge + lip + chin + brow - hollow
+
+def head_point(y, ang, grow=0.0):
+    hw = float(head_hw(y)) + grow; zf = float(head_zf(y)) - grow; zb = float(head_zb(y)) + grow
     zc = (zf + zb) / 2; hd = (zb - zf) / 2
     c, s = math.cos(ang), math.sin(ang)
-    x = hw * math.copysign(abs(s) ** (2 / ex), s)
-    z = zc - hd * math.copysign(abs(c) ** (2 / ex), c)
-    return np.array([x, y, z])
+    return np.array([hw * math.copysign(abs(s) ** (2 / HEAD_EX), s), y, zc - hd * math.copysign(abs(c) ** (2 / HEAD_EX), c)])
+
+def front_z(x, y, grow=0.0):
+    """z of the head's front surface at (x, y), including the face relief"""
+    hw = float(head_hw(y)) + grow; zf = float(head_zf(y)) - grow; zb = float(head_zb(y)) + grow
+    zc = (zf + zb) / 2; hd = (zb - zf) / 2
+    r = min(abs(x) / max(hw, 1e-6), 0.999)
+    return zc - hd * (1.0 - r ** HEAD_EX) ** (1.0 / HEAD_EX) - face_relief(x, y)
 
 def build_head(acc):
-    nu = dcount(40); ys = np.linspace(1.205, 1.489, dcount(26))
+    nu = dcount(60, 24); ys = np.linspace(1.270, 1.487, dcount(48, 20))
     rings = []
     for y in ys:
         ring = []
         for k in range(nu):
             a = 2 * math.pi * k / nu
             p = head_point(float(y), a)
-            if p[2] < head_zf(y) * 0.55:       # nose tip and chin
-                nose = 0.0068 * math.exp(-((p[0] / 0.0085) ** 2 + ((y - 1.2885) / 0.010) ** 2))
-                chin = 0.0035 * math.exp(-((p[0] / 0.014) ** 2 + ((y - 1.213) / 0.011) ** 2))
-                p[2] -= nose + chin
+            if p[2] < head_zf(y) * 0.30: p[2] -= face_relief(p[0], p[1])
             ring.append(p)
         rings.append(ring)
-    rings = np.array(rings)
-    nr = len(ys)
+    rings = np.array(rings); nr = len(ys)
     UV = np.zeros((nr, nu, 2))
     for i in range(nr):
-        for k in range(nu):
-            UV[i, k] = face_uv(rings[i, k, 0], rings[i, k, 1])
+        for k in range(nu): UV[i, k] = face_uv(rings[i, k, 0], rings[i, k, 1])
     centres = np.array([[[0, ys[i], (head_zf(ys[i]) + head_zb(ys[i])) / 2]] * nu for i in range(nr)]).reshape(-1, 3)
     P = rings.reshape(-1, 3)
     T = orient_out(P, grid_tris(nr, nu, True), centres)
-    # drop what the hair always hides (top of the skull, back of the head)
     cen = P[T].mean(axis=1)
-    keep = ~((cen[:, 1] > 1.405) | ((cen[:, 1] > 1.285) & (cen[:, 2] > 0.015)))
+    keep = ~((cen[:, 1] > 1.462) | ((cen[:, 1] > 1.312) & (cen[:, 2] > 0.030)))   # what the hair always hides
     T = T[keep]
     used = np.unique(T); remap = -np.ones(len(P), int); remap[used] = np.arange(len(used))
     acc.add(P[used], remap[T], UV.reshape(-1, 2)[used], np.full(len(used), BI["head"]), "head")
+    # ears: outer shell + darker inner shell
+    for s in (-1, 1):
+        c = np.array([s * 0.0790, 1.358, 0.014]); rot = rot_y(math.radians(-s * 22))
+        ellipsoid(c, 0.0070, 0.0215, 0.0150, dcount(14, 8), dcount(10, 6), BI["head"], swatch_uv("skin"), "ear", acc, rot=rot)
+        ellipsoid(c + np.array([s * 0.0016, -0.001, -0.0025]), 0.0046, 0.0140, 0.0085, dcount(10, 6), dcount(8, 5), BI["head"], swatch_uv("ear_in"), "ear_in", acc, rot=rot)
 
+def build_lids(acc):
+    """thick upper lids, lower lids and lashes as real geometry sitting 1.2 mm in front of the skin"""
+    ink = swatch_uv("ink")
+    def strip(poly, w0, w1, name, dz=0.0012):
+        n = len(poly); L = []; R = []
+        for i, (x, y) in enumerate(poly):
+            a = poly[max(i - 1, 0)]; b = poly[min(i + 1, n - 1)]
+            tx, ty = b[0] - a[0], b[1] - a[1]; l = math.hypot(tx, ty) or 1
+            nx, ny = -ty / l, tx / l; w = lerp(w0, w1, i / max(n - 1, 1)) * 0.5
+            L.append((x + nx * w, y + ny * w)); R.append((x - nx * w, y - ny * w))
+        P3 = [np.array([x, y, front_z(x, y) - dz]) for x, y in L] + [np.array([x, y, front_z(x, y) - dz]) for x, y in R]
+        T = []
+        for i in range(n - 1):
+            a, b, c, d = i, i + 1, n + i, n + i + 1
+            T += [(a, c, b), (b, c, d)]
+        P3 = np.array(P3); T = np.array(T)
+        fn = np.cross(P3[T[:, 1]] - P3[T[:, 0]], P3[T[:, 2]] - P3[T[:, 0]])
+        T[fn[:, 2] > 0] = T[fn[:, 2] > 0][:, [0, 2, 1]]          # face the viewer (-Z)
+        acc.add(P3, T, np.tile(ink, (len(P3), 1)), BI["head"], name, flat=True)
+    for s in (-1, 1):
+        cx, cy = s * EYE_CX, EYE_CY
+        E = lambda p_: [(cx + s * x, cy + y) for x, y in p_]
+        up = E(eye_upper()); up = up[::2]
+        strip(up, 0.0022, 0.0046, "lid")
+        ox, oy = up[-1]
+        strip([(ox, oy), (ox + s * 0.0035, oy + 0.0006), (ox + s * 0.0085, oy + 0.0030)], 0.0034, 0.0006, "lid_flick", dz=0.0016)
+        for (u0, du, ln) in ((-5, 0.0030, 0.0095), (-8, 0.0020, 0.0070)):
+            bx, by = up[u0]
+            strip([(bx, by), (bx + s * (du + 0.0025), by + 0.0020), (bx + s * (du + 0.0085), by + ln * 0.55)], 0.0022, 0.0004, "lash", dz=0.0016)
+
+# ----------------------------------------------------------------------------------------------
+# hair: dark green, built from large faceted clumps (flat shaded, baked three-tone facets)
+# ----------------------------------------------------------------------------------------------
+HAIR_C = np.array([0.0, 1.37, 0.006])      # centre the hair clumps are laid out around
+
+def blade(path, halfw, thick, bone, name, acc, shade=hair_shade, nu_ref=None):
+    """one pointed clump: a diamond-section strip along `path`, lying on the head (outward = away from HAIR_C)"""
+    path = np.asarray(path, float); n = len(path)
+    T = normalize(np.gradient(path, axis=0))
+    rings = []
+    for i in range(n):
+        out = normalize(path[i] - HAIR_C)
+        side = normalize(np.cross(T[i], out))
+        out2 = normalize(np.cross(side, T[i]))
+        w = halfw[i]; t = thick * (1.0 - 0.6 * i / max(n - 1, 1))
+        rings.append([path[i] - side * w, path[i] + out2 * t, path[i] + side * w, path[i] - out2 * t * 0.6])
+    rings = np.array(rings)
+    cen = np.repeat(path[:, None, :], 4, axis=1).reshape(-1, 3)
+    loft(rings, bone, swatch_uv("hair"), name, acc, cap_start=True, cap_end=True, wrap=True, centres=cen, flat=True, shade=shade)
+
+def surf_pt(x, y, grow):
+    """point `grow` metres outside the head at (x, y) on the front half"""
+    return np.array([x, y, front_z(x, y, 0.0) - grow])
+
+def clump_on_front(root, tip, bend, w0, bone, name, acc, grow=0.012, nseg=4, thick=0.007):
+    """bang-type clump: starts at root (x, y) and ends at tip (x, y); `bend` is the sideways bulge of the middle (m)."""
+    path = []; hw = []
+    for i in range(nseg + 1):
+        t = i / nseg
+        x = lerp(root[0], tip[0], t) + bend * math.sin(math.pi * t)
+        y = lerp(root[1], tip[1], t)
+        path.append(surf_pt(x, y, grow + 0.003 * math.sin(math.pi * t)))
+        hw.append(w0 * (1.0 - t ** 1.6) * (0.85 + 0.15 * math.sin(math.pi * t)))
+    hw[-1] = 0.0
+    blade(path, hw, thick, bone, name, acc)
+
+HH_Y  = [1.24, 1.27, 1.30, 1.33, 1.37, 1.41, 1.445, 1.47, 1.485, 1.502]
+HH_W  = [0.066, 0.090, 0.106, 0.112, 0.113, 0.112, 0.104, 0.086, 0.056, 0.0]
+HH_ZF = [-0.020, -0.040, -0.070, -0.090, -0.095, -0.095, -0.090, -0.070, -0.042, 0.0]
+HH_ZB = [0.056, 0.080, 0.102, 0.112, 0.115, 0.112, 0.105, 0.086, 0.054, 0.0]
+hh_w = spline(HH_Y, HH_W); hh_zf = spline(HH_Y, HH_ZF); hh_zb = spline(HH_Y, HH_ZB)
+def hair_point(y, ang, ex=2.4, grow=0.0):
+    hw = float(hh_w(y)) + grow; zf = float(hh_zf(y)) - grow; zb = float(hh_zb(y)) + grow
+    zc = (zf + zb) / 2; hd = (zb - zf) / 2
+    c, s = math.cos(ang), math.sin(ang)
+    return np.array([hw * math.copysign(abs(s) ** (2 / ex), s), y, zc - hd * math.copysign(abs(c) ** (2 / ex), c)])
+
+def build_hair(acc):
+    hb = BI["head"]
+    # --- cranium cap: big faceted dome, lower edge choppy; the face and the ears stay free
+    ncol = 24; ang0 = [360.0 * k / ncol for k in range(ncol)]
+    jit = [0.0, 0.010, -0.006, 0.014, 0.002, -0.010, 0.008, 0.0]
+    def low(a):
+        a = abs(((a + 180) % 360) - 180)                  # 0 = front, 180 = back
+        pts = [(0, 1.448), (22, 1.448), (42, 1.420), (62, 1.404), (88, 1.402), (100, 1.396), (112, 1.318), (135, 1.290), (180, 1.270)]
+        return float(np.interp(a, [p[0] for p in pts], [p[1] for p in pts]))
+    rows = []
+    nr = 6
+    for r in range(nr + 1):
+        s = r / nr; ring = []
+        for k, a in enumerate(ang0):
+            yl = low(a) + (jit[k % len(jit)] if r == 0 else 0.0)
+            y = lerp(yl, 1.499, s ** 0.85)
+            p = hair_point(y, math.radians(a))
+            if r == 0: p[1] = yl
+            ring.append(p)
+        rows.append(ring)
+    loft(np.array(rows), hb, swatch_uv("hair"), "hair_cap", acc, cap_start=False, cap_end=True, wrap=True, flat=True, shade=hair_shade)
+    # --- bangs: parted a little to her right, big pointed clumps swept across the forehead
+    bangs = [((0.010, 1.492), (0.012, 1.398), -0.008, 0.038), ((0.040, 1.490), (0.062, 1.392), 0.006, 0.040), ((0.066, 1.480), (0.088, 1.366), 0.006, 0.034),
+             ((-0.012, 1.492), (-0.026, 1.404), 0.006, 0.038), ((-0.038, 1.488), (-0.060, 1.396), -0.006, 0.040), ((-0.062, 1.478), (-0.090, 1.372), -0.006, 0.034),
+             ((0.026, 1.494), (0.040, 1.420), 0.000, 0.030), ((-0.022, 1.494), (-0.040, 1.422), 0.000, 0.030), ((0.0, 1.494), (-0.004, 1.436), 0.0, 0.030)]
+    for i, (root, tip, bend, w) in enumerate(bangs):
+        clump_on_front(root, tip, bend, w, hb, "bang", acc, grow=0.014 + 0.003 * (i % 3), nseg=4, thick=0.010)
+    # --- side locks framing the face, in front of the ears (down to the jaw), choppy ends
+    for s in (-1, 1):
+        for j, (top_y, bot_y, dx, w) in enumerate(((1.446, 1.312, 0.000, 0.040), (1.436, 1.286, 0.010, 0.030), (1.430, 1.340, -0.008, 0.030))):
+            path = []; hw = []
+            for i in range(5):
+                t = i / 4
+                y = lerp(top_y, bot_y, t); ang = math.radians(s * (60 + 6 * math.sin(math.pi * t) + 6 * dx * 100 * 0.1))
+                p = head_point(y, ang, grow=0.016 + 0.008 * math.sin(math.pi * t))
+                path.append(p); hw.append(w * (1 - t ** 1.7))
+            hw[-1] = 0.0
+            blade(path, hw, 0.011, hb, "sidelock", acc)
+    # --- back / nape: short hanging clumps below the cap, behind the ears
+    for k, (a_deg, y0, y1, w) in enumerate(((118, 1.350, 1.290, 0.034), (142, 1.335, 1.276, 0.040), (170, 1.325, 1.272, 0.040), (190, 1.325, 1.274, 0.040), (218, 1.335, 1.278, 0.040), (242, 1.350, 1.292, 0.034))):
+        path = []; hw = []
+        for i in range(4):
+            t = i / 3; y = lerp(y0, y1, t)
+            path.append(hair_point(y, math.radians(a_deg), grow=0.004 - 0.003 * t)); hw.append(w * (1 - t ** 1.8))
+        hw[-1] = 0.0
+        blade(path, hw, 0.010, hb, "nape", acc)
+    # --- a few spikes on the crown, swept to the right like the concept
+    for (x, z, dx, dz, ln) in ((0.030, -0.012, 0.045, 0.006, 0.040), (0.010, 0.020, 0.030, 0.026, 0.034), (-0.028, -0.020, -0.030, 0.010, 0.028)):
+        base = np.array([x, 1.488, z]); tip = base + np.array([dx, ln * 0.55, dz])
+        path = [base, (base + tip) / 2 + np.array([0, 0.004, 0]), tip]
+        blade(path, [0.030, 0.020, 0.0], 0.010, hb, "spike", acc)
+
+def build_pigtails(acc):
+    for sx, ba, bb in ((-1, BI["pigL_a"], BI["pigL_b"]), (1, BI["pigR_a"], BI["pigR_b"])):
+        root = np.array([sx * 0.104, 1.292, 0.044])
+        # a short bushy tail behind the ear: four fanned, pointed locks
+        for j, (dx, dz, ln, w, tilt) in enumerate(((0.000, 0.000, 0.112, 0.036, 0.020), (sx * 0.020, 0.010, 0.098, 0.028, 0.040), (-sx * 0.014, -0.004, 0.092, 0.026, -0.004), (sx * 0.008, 0.020, 0.084, 0.024, 0.026))):
+            p0 = root + np.array([dx * 0.2, 0.0, dz * 0.2])
+            pts_ = [p0, p0 + np.array([sx * tilt * 0.4 + dx * 0.5, -ln * 0.35, 0.006 + dz * 0.5]), p0 + np.array([sx * tilt + dx, -ln * 0.70, 0.010 + dz]), p0 + np.array([sx * tilt * 1.4 + dx * 1.3, -ln, 0.012 + dz * 1.2])]
+            n = len(pts_); path = np.array(pts_)
+            hw = [w * 0.80, w * 1.15, w * 0.80, 0.0]
+            T = normalize(np.gradient(path, axis=0)); rings = []
+            for i in range(n):
+                out = normalize(np.array([sx * 0.8, 0.0, 0.6]))
+                side = normalize(np.cross(T[i], out)); out2 = normalize(np.cross(side, T[i]))
+                rings.append([path[i] - side * hw[i], path[i] + out2 * 0.015, path[i] + side * hw[i], path[i] - out2 * 0.012])
+            rings = np.array(rings); cen = np.repeat(path[:, None, :], 4, axis=1).reshape(-1, 3)
+            bones = np.array([ba, ba, bb, bb])
+            loft(rings, bones, swatch_uv("hair"), "pigtail", acc, cap_start=True, cap_end=True, wrap=True, centres=cen, flat=True, shade=hair_shade)
+        # orange-red bow facing the front, tied over the root: knot + two flat loops (outer-up and outer-down)
+        k = root + np.array([sx * 0.016, 0.004, -0.014])
+        ellipsoid(k, 0.0085, 0.0095, 0.0070, 8, 5, ba, swatch_uv("bow_dark"), "bow_knot", acc, flat=True)
+        for ang in (28, -28):
+            d = np.array([sx * math.cos(math.radians(ang)), math.sin(math.radians(ang)), 0.0])
+            ell_rot = rot_z(math.radians(ang * sx))
+            ellipsoid(k + d * 0.020 + np.array([0, 0, -0.001]), 0.0185, 0.0105, 0.0050, 10, 5, ba, swatch_uv("bow"), "bow_loop", acc, rot=ell_rot, flat=True, shade=tone_shade("bow", "bow", "bow_dark"))
 # ----------------------------------------------------------------------------------------------
 # forward kinematics exactly as AMG_ModelAnim.cpp does it, plus a small software renderer (preview only)
 # ----------------------------------------------------------------------------------------------
@@ -615,184 +760,6 @@ def raster(Ps, Ns, UV, T, tex, view, size=(420, 600), outline=0.0, light=(0.35, 
     return Image.fromarray(img.clip(0, 255).astype(np.uint8))
 
 
-# ----------------------------------------------------------------------------------------------
-# hair: one shell over the skull (bangs with pointed locks, side locks, bob hem), twin tails, hair ribbons
-# ----------------------------------------------------------------------------------------------
-HH_Y  = [1.13, 1.17, 1.21, 1.25, 1.29, 1.33, 1.37, 1.41, 1.45, 1.47, 1.485, 1.50]
-HH_W  = [0.074, 0.092, 0.102, 0.108, 0.109, 0.111, 0.110, 0.106, 0.092, 0.074, 0.048, 0.0]
-HH_ZF = [-0.030, -0.040, -0.070, -0.095, -0.104, -0.106, -0.108, -0.103, -0.092, -0.074, -0.050, 0.0]
-HH_ZB = [0.058, 0.084, 0.102, 0.109, 0.111, 0.112, 0.111, 0.106, 0.094, 0.075, 0.050, 0.0]
-hh_w = spline(HH_Y, HH_W); hh_zf = spline(HH_Y, HH_ZF); hh_zb = spline(HH_Y, HH_ZB)
-
-def hair_point(y, ang, ex=2.5):
-    hw = float(hh_w(y)); zf = float(hh_zf(y)); zb = float(hh_zb(y))
-    zc = (zf + zb) / 2; hd = (zb - zf) / 2
-    c, s = math.cos(ang), math.sin(ang)
-    return np.array([hw * math.copysign(abs(s) ** (2 / ex), s), y, zc - hd * math.copysign(abs(c) ** (2 / ex), c)])
-
-LOW_PTS = [(0, None), (40, 1.385), (47, 1.350), (55, 1.270), (62, 1.205), (66, 1.222), (72, 1.200), (95, 1.185), (130, 1.165), (180, 1.160)]
-def hair_low(a_deg, rngs):
-    a = abs(a_deg)
-    if a <= 42.0:
-        # bangs: pointed locks, ~13 degrees per lock, tips lower, varied
-        k = int(a // 13.0)
-        ph = (a % 13.0) / 13.0
-        tri = abs(ph - 0.5) * 2.0            # 1 in the valley, 0 at the tip
-        tip = 1.352 + rngs[k % len(rngs)] * 0.020
-        return tip + (0.040 + rngs[(k + 3) % len(rngs)] * 0.006) * tri ** 0.9
-    xs = [p[0] for p in LOW_PTS[1:]]; ys = [p[1] for p in LOW_PTS[1:]]
-    return float(np.interp(a, xs, ys))
-
-def build_hair(acc):
-    rngs = [0.9, 0.2, 0.7, 0.0, 0.5, 0.8, 0.3, 0.6]
-    angs = []
-    a = -180.0
-    while a < 180.0:
-        angs.append(a)
-        a += (3.6 if abs(a) < 48 else 7.5 if abs(a) < 110 else 12.0)
-    nu = len(angs); ns = dcount(11)
-    rings = []; uvs = []
-    for r in range(ns + 1):
-        s = r / ns
-        ring = []; uvr = []
-        for a in angs:
-            yl = hair_low(a, rngs); yt = 1.494
-            y = yl + (yt - yl) * (s ** 0.8)
-            p = hair_point(y, math.radians(a))
-            ring.append(p); uvr.append(hair_cap_uv(np.array([p[1]]))[0])
-        rings.append(ring); uvs.append(uvr)
-    # thickness rim: one ring pulled inwards at the hem so the shell is closed
-    rim = []; uvr = []
-    for a, p in zip(angs, rings[0]):
-        q = np.array([p[0] * 0.80, p[1] + 0.012, (p[2] - 0.003) * 0.80 + 0.003]); rim.append(q); uvr.append(uvs[0][0])
-    rings = [rim] + rings; uvs = [uvr] + uvs
-    # the crown ring is collapsed on purpose: cap it
-    loft(np.array(rings), BI["head"], np.array(uvs), "hair_cap", acc, cap_start=False, cap_end=True, wrap=True)
-
-def build_pigtails(acc):
-    for sx, ba, bb in ((-1, BI["pigL_a"], BI["pigL_b"]), (1, BI["pigR_a"], BI["pigR_b"])):
-        ctrl = np.array([(0.112, 1.262, 0.038), (0.130, 1.225, 0.050), (0.146, 1.170, 0.064), (0.156, 1.115, 0.076), (0.160, 1.070, 0.084), (0.160, 1.030, 0.088)])
-        ctrl[:, 0] *= sx
-        n = dcount(16)
-        t = np.linspace(0, 1, n)
-        idx = np.linspace(0, 1, len(ctrl))
-        path = np.stack([spline(idx, ctrl[:, k])(t) for k in range(3)], axis=1)
-        rad = spline([0, 0.10, 0.20, 0.35, 0.55, 0.75, 0.90, 1.0], [0.0225, 0.0235, 0.0205, 0.028, 0.040, 0.046, 0.036, 0.006])(t)
-        bones = np.where(t < 0.45, ba, bb)
-        def uvf(i, k, nu, ang, n=n): return hair_tail_uv(0.5 + 0.5 * math.cos(ang), i / (n - 1))
-        sweep(path, np.stack([rad * 1.05, rad], axis=1), dcount(10, 6), bones, uvf, "pigtail", acc, cap_start=False, cap_end=True)
-        # hair ribbon: a short fat band round the root of the tail, plus a small bow on the outer side
-        bt = np.linspace(0.07, 0.25, 3)
-        bpath = np.stack([spline(idx, ctrl[:, k])(bt) for k in range(3)], axis=1)
-        sweep(bpath, np.full(3, 0.0305)[:len(bpath)] if False else np.full(len(bpath), 0.0305), dcount(10, 6), ba, const_uv("bow"), "hair_band", acc, cap_start=True, cap_end=True)
-        p = bpath[1]
-        ellipsoid(p + np.array([sx * 0.026, 0.0, -0.010]), 0.013, 0.014, 0.014, 8, 5, ba, swatch_uv("bow"), "bow_knot", acc)
-        for k, (dz, dx) in enumerate(((-0.012, 0.010), (0.004, 0.014))):
-            tp = np.array([p + np.array([sx * 0.030, -0.006, dz]), p + np.array([sx * (0.034 + dx), -0.034, dz * 1.6]), p + np.array([sx * (0.036 + dx * 1.4), -0.062, dz * 2.2])])
-            sweep(tp, [(0.0075, 0.0030), (0.0115, 0.0030), (0.0095, 0.0030)], 8, ba, const_uv("bow_dark"), "bow_tail", acc, cap_end=True, ref=np.array([0.0, 0.0, -1.0]))
-
-# ----------------------------------------------------------------------------------------------
-# body: neck, blouse torso, collar, tie, skirt, arms, hands, legs, shoes
-# ----------------------------------------------------------------------------------------------
-def ring_xz(y, hx, hz, zc, nu, ex=2.2):
-    out = []
-    for k in range(nu):
-        a = 2 * math.pi * k / nu
-        c, s = math.cos(a), math.sin(a)
-        out.append((hx * math.copysign(abs(s) ** (2 / ex), s), y, zc - hz * math.copysign(abs(c) ** (2 / ex), c)))
-    return out
-
-def build_neck(acc):
-    ys = np.linspace(1.105, 1.225, 5)
-    path = np.array([(0.0, y, 0.004 - 0.004 * (y - 1.1)) for y in ys])
-    rad = [0.040, 0.037, 0.035, 0.035, 0.037]
-    sweep(path, rad, dcount(14, 8), BI["neck"], const_uv("skin"), "neck", acc, cap_start=False, cap_end=False)
-
-def build_torso(acc):
-    nu = dcount(28, 12)
-    rows = [  # y, hx, hz, zc, bone
-        (0.760, 0.122, 0.082, 0.000, "root"), (0.800, 0.115, 0.078, 0.000, "root"),
-        (0.840, 0.106, 0.072, 0.000, "spine"), (0.890, 0.101, 0.070, 0.000, "spine"), (0.930, 0.105, 0.072, 0.000, "spine"),
-        (0.970, 0.115, 0.078, -0.004, "chest"), (1.010, 0.124, 0.083, -0.008, "chest"), (1.050, 0.135, 0.082, -0.004, "chest"),
-        (1.080, 0.146, 0.076, 0.000, "chest"), (1.100, 0.138, 0.066, 0.002, "chest"), (1.120, 0.100, 0.056, 0.004, "chest"),
-        (1.138, 0.052, 0.048, 0.004, "chest"),
-    ]
-    rings = np.array([ring_xz(y, hx, hz, zc, nu) for (y, hx, hz, zc, _) in rows])
-    bones = np.array([BI[b] for (*_, b) in rows])
-    loft(rings, bones, swatch_uv("blouse"), "torso", acc, cap_start=True, cap_end=True)
-
-def build_collar(acc):
-    uv = const_uv("blouse")
-    for sx in (-1, 1):
-        # a flat pointed wing lying on the chest, from the back of the neck round to the front, tip pointing down
-        ctrl = np.array([(0.030, 1.150, 0.050), (0.072, 1.135, 0.030), (0.090, 1.112, -0.020), (0.078, 1.075, -0.066), (0.058, 1.030, -0.092)])
-        ctrl[:, 0] *= sx
-        t = np.linspace(0, 1, dcount(9, 5)); idx = np.linspace(0, 1, len(ctrl))
-        path = np.stack([spline(idx, ctrl[:, k])(t) for k in range(3)], axis=1)
-        wid = spline([0, 0.2, 0.5, 0.8, 1.0], [0.020, 0.030, 0.034, 0.022, 0.0035])(t)
-        # frame: 'ref' = away from the torso axis so the sheet lies flat on the shoulder / chest
-        centre = np.array([0.0, 1.0, 0.0])
-        T = normalize(np.gradient(path, axis=0))
-        rings = []
-        for i in range(len(t)):
-            out = normalize(path[i] - np.array([0.0, path[i][1] - 0.02, 0.0]))
-            S = normalize(np.cross(T[i], out)); U = normalize(np.cross(S, T[i]))
-            r = []
-            for k in range(8):
-                a = 2 * math.pi * k / 8
-                r.append(path[i] + S * wid[i] * math.cos(a) + U * 0.0042 * math.sin(a) + out * 0.0)
-            rings.append(r)
-        rings = np.array(rings)
-        cen = np.repeat(path[:, None, :], 8, axis=1).reshape(-1, 3)
-        loft(rings, BI["chest"], np.tile(swatch_uv("blouse"), (len(t), 8, 1)), "collar", acc, cap_start=True, cap_end=True, centres=cen)
-
-def build_tie(acc):
-    uv = swatch_uv("ribbon")
-    ellipsoid((0.0, 1.082, -0.085), 0.013, 0.012, 0.011, 10, 6, BI["chest"], uv, "tie_knot", acc)
-    for sx in (-1, 1):
-        ellipsoid((sx * 0.031, 1.092, -0.082), 0.027, 0.013, 0.007, 8, 5, BI["chest"], uv, "tie_loop", acc, rot=rot_z(math.radians(sx * 18)))
-        # tail: a flat ribbon hanging down the chest
-        path = np.array([(sx * 0.008, 1.068, -0.086), (sx * 0.016, 1.030, -0.092), (sx * 0.022, 0.990, -0.094), (sx * 0.026, 0.955, -0.092)])
-        rad = np.array([(0.011, 0.0030), (0.014, 0.0030), (0.016, 0.0030), (0.010, 0.0030)])
-        sweep(path, rad, 8, BI["tie"], const_uv("ribbon_dark"), "tie_tail", acc, cap_end=True, ref=np.array([0.0, 0.0, -1.0]))
-
-def build_skirt(acc):
-    nc = 64; pleats = 16
-    ys = np.linspace(0.805, 0.465, dcount(7, 4))
-    rows = []
-    sector_bones = {0: "skirtF", 1: "skirtR", 2: "skirtB", 3: "skirtL"}
-    def sector(k):
-        a = (k / nc) * 360.0                       # 0 = front, 90 = +X (her right)
-        return int(((a + 45.0) % 360.0) // 90.0)
-    # sector seams: columns on a boundary stay on the root so no triangle ever touches three bones
-    seam = set()
-    for k in range(nc):
-        if sector(k) != sector((k + 1) % nc): seam.add(k); seam.add((k + 1) % nc)
-    rings = []; bones = []; uvs = []
-    nr = len(ys)
-    for i, y in enumerate(ys):
-        t = (y - ys[0]) / (ys[-1] - ys[0])
-        hx = lerp(0.128, 0.215, t ** 0.85); hz = lerp(0.090, 0.190, t ** 0.85)
-        amp = 0.0 if i == 0 else 0.0125 * smooth(t * 1.6)
-        ring = []; br = []; ur = []
-        for k in range(nc):
-            a = 2 * math.pi * k / nc
-            wave = math.cos(a * pleats)
-            r = 1.0 + amp / 0.16 * wave
-            c, s = math.cos(a), math.sin(a)
-            ring.append((hx * r * s, y, -hz * r * c))
-            br.append(BI[sector_bones[sector(k)]])
-            ur.append(swatch_uv("skirt_dark" if wave < -0.2 and i > 0 else "skirt"))
-        rings.append(ring); bones.append(br); uvs.append(ur)
-    # hem thickness: tuck the last ring in and up
-    last = np.array(rings[-1]); inner = last * np.array([0.93, 1.0, 0.93]) + np.array([0, 0.014, 0])
-    rings.append(inner.tolist()); bones.append(bones[-1]); uvs.append(uvs[-1])
-    loft(np.array(rings), np.array(bones), np.array(uvs), "skirt", acc, cap_start=False, cap_end=False, wrap=True,
-         centres=np.repeat(np.array([[0, 0.7, 0]]), len(rings) * nc, axis=0))
-    # waistband
-    wp = np.array([(0.0, 0.795, 0.0), (0.0, 0.835, 0.0)])
-    sweep(wp, [(0.132, 0.095), (0.128, 0.092)], 28, BI["root"], const_uv("skirt_dark"), "waistband", acc, cap_start=False, cap_end=False, ex=2.2)
-
 def poly_path(pts, counts):
     """resample a polyline by arc length: counts = number of rings per segment (first includes the start point)."""
     out = []
@@ -804,106 +771,205 @@ def poly_path(pts, counts):
     out.append(np.array(pts[-1]))
     return np.array(out)
 
+
+# ----------------------------------------------------------------------------------------------
+# body: neck, blouse torso, big flat collar, ribbon, high-waisted A-line skirt, arms, hands, legs, socks, loafers
+# ----------------------------------------------------------------------------------------------
+def ring_xz(y, hx, hz, zc, nu, ex=2.2):
+    out = []
+    for k in range(nu):
+        a = 2 * math.pi * k / nu
+        c, s = math.cos(a), math.sin(a)
+        out.append((hx * math.copysign(abs(s) ** (2 / ex), s), y, zc - hz * math.copysign(abs(c) ** (2 / ex), c)))
+    return out
+
+def build_neck(acc):
+    ys = np.linspace(1.225, 1.300, 5)
+    path = np.array([(0.0, y, 0.006) for y in ys])
+    sweep(path, [0.034, 0.0315, 0.030, 0.030, 0.031], dcount(16, 8), BI["neck"], const_uv("skin"), "neck", acc)
+
+def build_torso(acc):
+    nu = dcount(28, 12)
+    rows = [  # y, hx, hz, zc, bone
+        (0.880, 0.106, 0.076, 0.000, "root"), (0.930, 0.099, 0.072, 0.000, "spine"), (1.000, 0.099, 0.073, 0.000, "spine"),
+        (1.045, 0.106, 0.078, -0.002, "chest"), (1.100, 0.114, 0.080, -0.004, "chest"), (1.155, 0.124, 0.080, -0.005, "chest"),
+        (1.195, 0.134, 0.074, -0.002, "chest"), (1.222, 0.130, 0.064, 0.002, "chest"), (1.243, 0.092, 0.055, 0.004, "chest"), (1.262, 0.050, 0.044, 0.006, "chest"),
+    ]
+    rings = np.array([ring_xz(y, hx, hz, zc, nu) for (y, hx, hz, zc, _) in rows])
+    bones = np.array([BI[b] for (*_, b) in rows])
+    loft(rings, bones, swatch_uv("blouse"), "torso", acc, cap_start=True, cap_end=True, flat=False)
+
+TORSO_ROWS = [(0.880, 0.106, 0.076, 0.000), (0.930, 0.099, 0.072, 0.000), (1.000, 0.099, 0.073, 0.000), (1.045, 0.106, 0.078, -0.002), (1.100, 0.114, 0.080, -0.004),
+              (1.155, 0.124, 0.080, -0.005), (1.195, 0.134, 0.074, -0.002), (1.222, 0.130, 0.064, 0.002), (1.243, 0.092, 0.055, 0.004), (1.262, 0.050, 0.044, 0.006)]
+def torso_front_z(x, y):
+    ys = [r[0] for r in TORSO_ROWS]
+    hx = float(np.interp(y, ys, [r[1] for r in TORSO_ROWS])); hz = float(np.interp(y, ys, [r[2] for r in TORSO_ROWS])); zc = float(np.interp(y, ys, [r[3] for r in TORSO_ROWS]))
+    r = min(abs(x) / hx, 0.995)
+    return zc - hz * (1.0 - r ** 2.2) ** (1.0 / 2.2)
+
+def build_collar(acc):
+    """two big flat pointed wings lying on the shoulders and chest (the 70s collar of the concept) + a low stand at the back of the neck"""
+    for sx in (-1, 1):
+        poly = [(0.012, 1.198), (0.028, 1.262), (0.074, 1.252), (0.121, 1.222), (0.116, 1.118)]
+        poly = [(sx * x, y) for x, y in poly]
+        cen = (sum(p[0] for p in poly) / len(poly), sum(p[1] for p in poly) / len(poly))
+        n = 4; P3 = []; T = []
+        def pt(x, y):
+            return np.array([x, y, torso_front_z(x, y) - 0.0065])
+        for i in range(len(poly)):
+            a, b = poly[i], poly[(i + 1) % len(poly)]
+            base = len(P3)
+            idx = {}
+            for r in range(n + 1):
+                for c in range(n + 1 - r):
+                    # barycentric point between cen, a, b
+                    wa, wb = r / n, c / n; wc = 1 - wa - wb
+                    x = cen[0] * wc + a[0] * wa + b[0] * wb; y = cen[1] * wc + a[1] * wa + b[1] * wb
+                    idx[(r, c)] = len(P3); P3.append(pt(x, y))
+            for r in range(n):
+                for c in range(n - r):
+                    T.append((idx[(r, c)], idx[(r + 1, c)], idx[(r, c + 1)]))
+                    if c < n - r - 1: T.append((idx[(r + 1, c)], idx[(r + 1, c + 1)], idx[(r, c + 1)]))
+        P3 = np.array(P3); T = np.array(T)
+        fn = np.cross(P3[T[:, 1]] - P3[T[:, 0]], P3[T[:, 2]] - P3[T[:, 0]])
+        T[fn[:, 2] > 0] = T[fn[:, 2] > 0][:, [0, 2, 1]]
+        acc.add(P3, T, np.tile(swatch_uv("collar"), (len(P3), 1)), BI["chest"], "collar")
+        # thin dark edge line along the outer and lower edges, so the collar reads against the blouse
+        for (a_, b_) in ((poly[2], poly[3]), (poly[3], poly[4]), (poly[4], poly[0])):
+            m = 8; line_pts = [(lerp(a_[0], b_[0], i / m), lerp(a_[1], b_[1], i / m)) for i in range(m + 1)]
+            L = []; R = []
+            for i, (x, y) in enumerate(line_pts):
+                p0 = line_pts[max(i - 1, 0)]; p1 = line_pts[min(i + 1, m)]
+                tx, ty = p1[0] - p0[0], p1[1] - p0[1]; l = math.hypot(tx, ty) or 1
+                nx, ny = -ty / l * 0.0011, tx / l * 0.0011
+                L.append(np.array([x + nx, y + ny, torso_front_z(x + nx, y + ny) - 0.0078])); R.append(np.array([x - nx, y - ny, torso_front_z(x - nx, y - ny) - 0.0078]))
+            Pe = np.array(L + R); Te = []
+            for i in range(m): Te += [(i, m + 1 + i, i + 1), (i + 1, m + 1 + i, m + 2 + i)]
+            Te = np.array(Te); fe = np.cross(Pe[Te[:, 1]] - Pe[Te[:, 0]], Pe[Te[:, 2]] - Pe[Te[:, 0]])
+            Te[fe[:, 2] > 0] = Te[fe[:, 2] > 0][:, [0, 2, 1]]
+            acc.add(Pe, Te, np.tile(swatch_uv("collar_edge"), (len(Pe), 1)), BI["chest"], "collar_edge", flat=True)
+    stand = np.array([(0.0, 1.246, 0.008), (0.0, 1.258, 0.010), (0.0, 1.268, 0.010)])
+    sweep(stand, [0.041, 0.0395, 0.0385], dcount(18, 10), BI["chest"], const_uv("collar"), "collar_stand", acc)
+
+def build_tie(acc):
+    ellipsoid((0.0, 1.196, -0.074), 0.0095, 0.0095, 0.0075, 8, 5, BI["chest"], swatch_uv("ribbon"), "tie_knot", acc, flat=True)
+    for sx, zoff in ((-1, 0.0), (1, 0.003)):
+        path = np.array([(sx * 0.003, 1.186, -0.080 - zoff), (sx * 0.006, 1.140, -0.087 - zoff), (sx * 0.010, 1.085, -0.092 - zoff), (sx * 0.014, 1.030, -0.094 - zoff), (sx * 0.020, 0.972, -0.092 - zoff)])
+        rad = np.array([(0.0090, 0.0020), (0.0098, 0.0020), (0.0102, 0.0020), (0.0102, 0.0020), (0.0086, 0.0020)])
+        sweep(path, rad, 6, BI["tie"], const_uv("ribbon" if sx < 0 else "ribbon_dark"), "tie_tail", acc, cap_end=True, ref=np.array([0.0, 0.0, -1.0]), flat=True)
+
+def build_skirt(acc):
+    nc = 16
+    ys = [0.935, 0.725, 0.520]
+    hx = [0.108, 0.205, 0.302]; hz = [0.086, 0.170, 0.262]
+    def sector(k):
+        a = (k / nc) * 360.0
+        return int(((a + 45.0) % 360.0) // 90.0)
+    sector_bones = {0: "skirtF", 1: "skirtR", 2: "skirtB", 3: "skirtL"}
+    rings = []; bones = []
+    for i, y in enumerate(ys):
+        ring = []; br = []
+        for k in range(nc):
+            a = 2 * math.pi * k / nc
+            ring.append((hx[i] * math.sin(a), y, -hz[i] * math.cos(a)))
+            br.append(BI[sector_bones[sector(k)]])
+        rings.append(ring); bones.append(br)
+    last = np.array(rings[-1]); inner = last * np.array([0.95, 1.0, 0.95]) + np.array([0, 0.012, 0])
+    rings.append(inner.tolist()); bones.append(bones[-1])
+    loft(np.array(rings), np.array(bones), swatch_uv("skirt"), "skirt", acc, wrap=True, flat=True, shade=tone_shade("skirt_lt", "skirt", "skirt_dark", lo=-0.05, hi=0.35),
+         centres=np.repeat(np.array([[0, 0.8, 0]]), len(rings) * nc, axis=0))
+    # high waistband
+    wp = np.array([(0.0, 0.925, 0.0), (0.0, 0.975, 0.0), (0.0, 1.022, 0.0)])
+    sweep(wp, [(0.110, 0.088), (0.104, 0.082), (0.100, 0.078)], 28, BI["root"], const_uv("band"), "waistband", acc, cap_start=False, cap_end=False, ex=2.2)
+
 def build_arm(acc, sx):
     up = BI["armL_up"] if sx < 0 else BI["armR_up"]; lo = BI["armL_lo"] if sx < 0 else BI["armR_lo"]; hd = BI["handL"] if sx < 0 else BI["handR"]
-    S = np.array([sx * 0.150, 1.085, 0.000]); E = np.array([sx * 0.185, 0.825, 0.000]); Wr = np.array([sx * 0.205, 0.585, 0.005])
+    S = np.array([sx * 0.142, 1.205, 0.000]); E = np.array([sx * 0.172, 0.935, 0.000]); Wr = np.array([sx * 0.196, 0.705, 0.008])
     n1, n2 = dcount(6, 3), dcount(6, 3)
     seg1 = [S + (E - S) * (k / n1) for k in range(n1)]
     tE = normalize(E - S) * 0.004
     path = np.array(seg1 + [E - tE, E + tE] + [E + (Wr - E) * ((k + 1) / n2) for k in range(1, n2)] + [Wr])
-    split = len(seg1) + 1                              # rings [0, split) belong to the upper arm
+    split = len(seg1) + 1
     u = np.linspace(0, 1, len(path))
-    rad = spline([0, 0.10, 0.28, 0.48, 0.52, 0.70, 0.90, 1.0], [0.040, 0.047, 0.042, 0.034, 0.034, 0.033, 0.035, 0.030])(u)
+    rad = spline([0, 0.10, 0.30, 0.50, 0.55, 0.75, 0.92, 1.0], [0.031, 0.037, 0.036, 0.030, 0.030, 0.029, 0.026, 0.0235])(u)
     bones = np.array([up if i < split else lo for i in range(len(path))])
     sweep(path, rad, dcount(14, 8), bones, const_uv("blouse"), "sleeve", acc, cap_start=False, cap_end=True)
-    ellipsoid(S + np.array([sx * 0.002, 0.004, 0]), 0.045, 0.040, 0.044, dcount(10, 6), dcount(6, 4), up, swatch_uv("blouse"), "shoulder", acc)
-    # cuff + wrist
+    ellipsoid(S + np.array([sx * 0.002, 0.002, 0]), 0.036, 0.034, 0.036, dcount(10, 6), dcount(6, 4), up, swatch_uv("blouse"), "shoulder", acc)
     tw = normalize(Wr - E)
-    cuff = np.array([Wr - tw * 0.042, Wr - tw * 0.012, Wr + tw * 0.004])
-    sweep(cuff, [0.0300, 0.0315, 0.0275], dcount(14, 8), lo, const_uv("cuff"), "cuff", acc, cap_start=False, cap_end=True)
+    cuff = np.array([Wr - tw * 0.050, Wr - tw * 0.020, Wr + tw * 0.004])
+    sweep(cuff, [0.0265, 0.0295, 0.0270], dcount(14, 8), lo, const_uv("cuff"), "cuff", acc, cap_start=False, cap_end=True)
     wr = np.array([Wr - tw * 0.020, Wr + tw * 0.012, Wr + tw * 0.030])
-    sweep(wr, [0.0165, 0.0165, 0.0175], dcount(10, 6), hd, const_uv("skin"), "wrist", acc, cap_start=True, cap_end=False)
-    # hand hanging with the palm towards the thigh
-    pc = Wr + np.array([0.0, -0.040, 0.0])
-    ellipsoid(pc, 0.0105, 0.037, 0.0185, dcount(10, 6), dcount(8, 5), hd, swatch_uv("skin"), "palm", acc)
-    base_y = Wr[1] - 0.068
+    sweep(wr, [0.0150, 0.0150, 0.0160], dcount(10, 6), hd, const_uv("skin"), "wrist", acc, cap_start=True, cap_end=False)
+    pc = Wr + np.array([0.0, -0.043, 0.0])
+    ellipsoid(pc, 0.0095, 0.040, 0.0170, dcount(10, 6), dcount(8, 5), hd, swatch_uv("skin"), "palm", acc)
+    base_y = Wr[1] - 0.074
     inward = -sx
-    fingers = [(-0.0110, 0.019, 0.017, 0.015, 0.0062), (-0.0037, 0.021, 0.019, 0.016, 0.0064), (0.0037, 0.019, 0.017, 0.015, 0.0062), (0.0108, 0.015, 0.013, 0.011, 0.0055)]
+    fingers = [(-0.0100, 0.021, 0.018, 0.015, 0.0058), (-0.0033, 0.024, 0.020, 0.017, 0.0060), (0.0033, 0.022, 0.018, 0.015, 0.0058), (0.0098, 0.017, 0.014, 0.012, 0.0052)]
     for (dz, l1, l2, l3, rr) in fingers:
         p0 = np.array([Wr[0], base_y, Wr[2] + dz])
         p1 = p0 + np.array([inward * 0.003, -l1, 0.0]); p2 = p1 + np.array([inward * 0.008, -l2, 0.0]); p3 = p2 + np.array([inward * 0.011, -l3 * 0.9, 0.0])
-        path = np.array([p0, p1, p2, p3])
-        sweep(path, [rr, rr, rr * 0.92, rr * 0.8], dcount(6, 5), hd, const_uv("skin"), "finger", acc, cap_end=True)
-    th0 = np.array([Wr[0] + inward * 0.004, Wr[1] - 0.040, Wr[2] - 0.0165])
-    th = np.array([th0, th0 + np.array([inward * 0.002, -0.016, -0.007]), th0 + np.array([inward * 0.006, -0.032, -0.010]), th0 + np.array([inward * 0.011, -0.046, -0.009])])
-    sweep(th, [0.0078, 0.0072, 0.0066, 0.0056], dcount(6, 5), hd, const_uv("skin"), "thumb", acc, cap_end=True)
+        sweep(np.array([p0, p1, p2, p3]), [rr, rr, rr * 0.92, rr * 0.8], dcount(6, 5), hd, const_uv("skin"), "finger", acc, cap_end=True)
+    th0 = np.array([Wr[0] + inward * 0.004, Wr[1] - 0.044, Wr[2] - 0.0150])
+    th = np.array([th0, th0 + np.array([inward * 0.002, -0.017, -0.007]), th0 + np.array([inward * 0.006, -0.034, -0.010]), th0 + np.array([inward * 0.011, -0.048, -0.009])])
+    sweep(th, [0.0074, 0.0068, 0.0062, 0.0053], dcount(6, 5), hd, const_uv("skin"), "thumb", acc, cap_end=True)
 
 def build_leg(acc, sx):
     th = BI["thighL"] if sx < 0 else BI["thighR"]; sh = BI["shinL"] if sx < 0 else BI["shinR"]; ft = BI["footL"] if sx < 0 else BI["footR"]
-    H = np.array([sx * 0.078, 0.745, 0.0]); K = np.array([sx * 0.082, 0.400, 0.0]); A = np.array([sx * 0.085, 0.095, 0.0])
+    H = np.array([sx * 0.074, 0.830, 0.0]); K = np.array([sx * 0.079, 0.420, 0.0]); A = np.array([sx * 0.082, 0.085, 0.0])
     n1, n2 = dcount(5, 3), dcount(6, 3)
     seg1 = [H + (K - H) * (k / n1) for k in range(n1)]
     tK = normalize(K - H) * 0.004
     path = np.array(seg1 + [K - tK, K + tK] + [K + (A - K) * ((k + 1) / n2) for k in range(1, n2)] + [A])
     split = len(seg1) + 1
     u = np.linspace(0, 1, len(path))
-    rad = spline([0, 0.30, 0.50, 0.55, 0.75, 1.0], [0.050, 0.048, 0.0435, 0.0435, 0.042, 0.0265])(u)
+    rad = spline([0, 0.30, 0.50, 0.55, 0.72, 1.0], [0.049, 0.045, 0.039, 0.039, 0.038, 0.0245])(u)
     bones = np.array([th if i < split else sh for i in range(len(path))])
-    sweep(path, rad, dcount(14, 8), bones, const_uv("skin"), "leg", acc, cap_start=False, cap_end=False)
-    # knee sock (below the knee), with a coloured band at the top
-    y0, y1 = 0.092, 0.292
-    sp = np.array([(sx * (0.0845 + (0.082 - 0.0845) * (y - y0) / 0.31), y, 0.0) for y in np.linspace(y0, y1, dcount(7, 4))])
-    r_leg = spline(np.linspace(0, 1, len(path)), rad)
+    sweep(path, rad, dcount(14, 8), bones, const_uv("skin"), "leg", acc)
+    # cream knee socks to just below the knee
+    y0, y1 = 0.088, 0.352
     ys_leg = path[:, 1][::-1]; rs_leg = np.asarray(rad)[::-1]
-    srad = [float(np.interp(y, ys_leg, rs_leg)) + 0.0032 for y in sp[:, 1]]
+    sp = np.array([(sx * (0.0825 - 0.0035 * (y - y0) / (y1 - y0)), y, 0.0) for y in np.linspace(y0, y1, dcount(7, 4))])
+    srad = [float(np.interp(y, ys_leg, rs_leg)) + 0.0030 for y in sp[:, 1]]
     sweep(sp, srad, dcount(14, 8), sh, const_uv("sock"), "sock", acc, cap_start=True, cap_end=False)
-    bp = np.array([(sp[-1][0], y1 - 0.001, 0.0), (sp[-1][0], y1 + 0.020, 0.0)])
-    sweep(bp, [srad[-1] + 0.0012, srad[-1] + 0.0012], dcount(14, 8), sh, const_uv("sock_band"), "sock_band", acc, cap_start=False, cap_end=True)
-    # mary-jane shoe
-    x0 = sx * 0.085
-    tab = [(0.00, 0.0275, 0.080), (0.14, 0.0340, 0.084), (0.40, 0.0350, 0.068), (0.66, 0.0340, 0.050), (0.86, 0.0270, 0.036), (1.00, 0.0090, 0.024)]
-    nr = dcount(8, 6)
-    uu = np.linspace(0, 1, nr)
+    bp = np.array([(sp[-1][0], y1 - 0.002, 0.0), (sp[-1][0], y1 + 0.016, 0.0)])
+    sweep(bp, [srad[-1] + 0.0020, srad[-1] + 0.0025], dcount(14, 8), sh, const_uv("sock_sh"), "sock_top", acc, cap_start=False, cap_end=True)
+    # loafer: low heel, round toe, a strap across the vamp
+    x0 = sx * 0.082
+    tab = [(0.00, 0.0270, 0.066), (0.14, 0.0325, 0.074), (0.38, 0.0340, 0.062), (0.62, 0.0335, 0.046), (0.84, 0.0275, 0.034), (1.00, 0.0100, 0.024)]
+    nr = dcount(9, 6); uu = np.linspace(0, 1, nr)
     ws = np.interp(uu, [t[0] for t in tab], [t[1] for t in tab]); tops = np.interp(uu, [t[0] for t in tab], [t[2] for t in tab])
+    rings = []; nu = dcount(12, 8)
+    for i, u_ in enumerate(uu):
+        z = 0.050 - 0.205 * u_
+        yb = 0.022 if u_ < 0.38 else lerp(0.022, 0.010, (u_ - 0.38) / 0.62)       # heel lifts the sole
+        yc = (tops[i] + yb) / 2; hh = (tops[i] - yb) / 2
+        r = []
+        for k in range(nu):
+            a = 2 * math.pi * k / nu
+            c, s = math.cos(a), math.sin(a)
+            r.append((x0 + ws[i] * math.copysign(abs(s) ** (2 / 2.6), s), yc + hh * math.copysign(abs(c) ** (2 / 2.6), c), z))
+        rings.append(r)
+    loft(np.array(rings), ft, swatch_uv("shoe"), "shoe", acc, cap_start=True, cap_end=True, centres=np.repeat(np.array([[x0, 0.04, -0.05]]), nr * nu, axis=0))
+    # sole + heel block
     rings = []
     for i, u_ in enumerate(uu):
-        z = 0.052 - 0.205 * u_
-        yb = 0.011; yc = (tops[i] + yb) / 2; hh = (tops[i] - yb) / 2
+        z = 0.052 - 0.209 * u_
+        yb = 0.022 if u_ < 0.38 else lerp(0.022, 0.010, (u_ - 0.38) / 0.62)
         r = []
-        for k in range(dcount(10, 8)):
-            a = 2 * math.pi * k / dcount(10, 8)
+        for k in range(nu):
+            a = 2 * math.pi * k / nu
             c, s = math.cos(a), math.sin(a)
-            fc = math.copysign(abs(c) ** (2 / 2.6), c); fs = math.copysign(abs(s) ** (2 / 2.6), s)
-            r.append((x0 + ws[i] * fs, yc + hh * fc, z))
+            r.append((x0 + (ws[i] + 0.0012) * math.copysign(abs(s) ** (2 / 3.0), s), (yb * 0.5) + (yb * 0.5) * math.copysign(abs(c) ** (2 / 3.0), c) * (1 if u_ < 0.40 else 1), z))
         rings.append(r)
-    loft(np.array(rings), ft, swatch_uv("shoe"), "shoe", acc, cap_start=True, cap_end=True,
-         centres=np.repeat(np.array([[x0, 0.04, -0.05]]), nr * dcount(10, 8), axis=0))
-    rings = []
-    for i, u_ in enumerate(uu):
-        z = 0.054 - 0.209 * u_
-        r = []
-        for k in range(dcount(10, 8)):
-            a = 2 * math.pi * k / dcount(10, 8)
-            c, s = math.cos(a), math.sin(a)
-            fc = math.copysign(abs(c) ** (2 / 3.0), c); fs = math.copysign(abs(s) ** (2 / 3.0), s)
-            r.append((x0 + (ws[i] + 0.0015) * fs, 0.0065 + 0.0065 * fc, z))
-        rings.append(r)
-    loft(np.array(rings), ft, swatch_uv("sole"), "sole", acc, cap_start=True, cap_end=True,
-         centres=np.repeat(np.array([[x0, 0.0065, -0.05]]), nr * dcount(10, 8), axis=0))
-
-HEAD_SCALE = 1.20
-HEAD_PIVOT = np.array([0.0, 1.205, 0.0])
-def _scale_head_pivots():
-    for i, (n, par, pv) in enumerate(BONES):
-        if n.startswith("pig"):
-            BONES[i] = (n, par, tuple(HEAD_PIVOT + (np.array(pv) - HEAD_PIVOT) * HEAD_SCALE))
-_scale_head_pivots()
+    for rr in rings:   # heel block down to the floor behind
+        pass
+    loft(np.array(rings), ft, swatch_uv("sole"), "sole", acc, cap_start=True, cap_end=True, centres=np.repeat(np.array([[x0, 0.01, -0.05]]), nr * nu, axis=0))
+    heel = np.array([(x0, 0.011, 0.040), (x0, 0.011, 0.040)])
+    ellipsoid((x0, 0.011, 0.034), 0.0245, 0.0115, 0.0200, 10, 5, ft, swatch_uv("shoe_dk"), "heel", acc)
 
 def build_all():
     acc = Acc()
-    build_head(acc); build_hair(acc); build_pigtails(acc)
-    for k in range(len(acc.P)):
-        acc.P[k] = HEAD_PIVOT + (acc.P[k] - HEAD_PIVOT) * HEAD_SCALE
+    build_head(acc); build_lids(acc); build_hair(acc); build_pigtails(acc)
     build_neck(acc); build_torso(acc); build_collar(acc); build_tie(acc); build_skirt(acc)
     for sx in (-1, 1): build_arm(acc, sx)
     for sx in (-1, 1): build_leg(acc, sx)
@@ -922,7 +988,7 @@ def check_bones(P, B, T):
 # ----------------------------------------------------------------------------------------------
 SEAT_TOP = 1.475            # couch cushion height in world units (see assets/models/couch.ply)
 SIT_PELVIS = 0.085          # pelvis pivot height above the cushion when seated, in metres of character
-SIT_DY = 0.78 - SEAT_TOP / GIRL_SCALE - SIT_PELVIS     # (negative of the) root drop of the seated pose
+SIT_DY = HIP_Y - SEAT_TOP / GIRL_SCALE - SIT_PELVIS     # (negative of the) root drop of the seated pose
 
 def S_(deg): return math.radians(deg)
 
@@ -978,7 +1044,7 @@ def seated_pose(sway=0.0, swing=0.0):
     P["armL_up"] = (30.0, 0, 5.0); P["armR_up"] = (30.0, 0, -5.0)
     P["armL_lo"] = (62.0, 0, 8.0); P["armR_lo"] = (62.0, 0, -8.0)
     P["handL"] = (10.0, 0, 0); P["handR"] = (10.0, 0, 0)
-    P["skirtF"] = (70.0, 0, 0); P["skirtB"] = (-24.0, 0, 0); P["skirtL"] = (0, 0, -14.0); P["skirtR"] = (0, 0, 14.0)
+    P["skirtF"] = (56.0, 0, 0); P["skirtB"] = (-14.0, 0, 0); P["skirtL"] = (0, 0, -9.0); P["skirtR"] = (0, 0, 9.0)
     P["pigL_a"] = (-4.0, 0, -2.0 * sway); P["pigR_a"] = (-4.0, 0, 2.0 * sway)
     P["pigL_b"] = (-6.0, 0, -3.0 * sway); P["pigR_b"] = (-6.0, 0, 3.0 * sway)
     P["tie"] = (4.0, 0, 0)
@@ -1126,7 +1192,7 @@ def write_layout(path, ntris):
     L.append("#define GIRL_STAND_KEYS %d" % (CLIPS["stand"][1] - CLIPS["stand"][0]))
     L.append("#define GIRL_SITIDLE_KEYS 4")
     L.append("/* distance covered by one full walk cycle (two steps), world units */")
-    L.append("#define GIRL_STRIDE %.4ff" % (2 * 2 * 0.655 * math.sin(math.radians(26.0)) * GIRL_SCALE))
+    L.append("#define GIRL_STRIDE %.4ff" % (2 * 2 * (HIP_Y - 0.078) * math.sin(math.radians(26.0)) * GIRL_SCALE))
     L.append("#define GIRL_RADIUS %.3ff            /* collision radius on the floor */" % (0.19 * GIRL_SCALE))
     L.append("")
     L.append("struct GirlBox    { float x0, z0, x1, z1; };")
