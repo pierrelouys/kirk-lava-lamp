@@ -27,7 +27,7 @@ if [[ ! -d "$ROOT/assets/models" ]]; then
   python3 "$ROOT/tools/gen_assets.py"
 fi
 if [[ ! -f "$ROOT/assets/girl/girl.m3a" || ! -f "$ROOT/app/girl_layout.h" ]]; then
-  python3 "$ROOT/tools/gen_girl.py"     # the player character (needs numpy + Pillow)
+  python3 "$ROOT/tools/import_girl.py"  # the player character, from assets_src/girl_tripo.glb (needs numpy + Pillow)
 fi
 
 rm -rf "$BUILD"

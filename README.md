@@ -37,29 +37,28 @@ kirk-rng kernel helper     ->  kcall.prx, kirk_trng_bulk() syscall  (kernel/, kc
 All four room lights (ceiling, floor lamp, TV, lava lamp) are on and stay on until the girl can operate the switches herself. `RoomState` and `Scene::configureLights` are unchanged for that purpose.
 
 ## The player character
-Built to the approved concept sketch: about 6.5 heads tall, dark-green faceted hair with choppy bangs, side locks and
-low twin tails tied with orange-red bows, navy eyes with a tall pupil and a heavy upper lid, big flat pointed collar,
-thin dark-red ribbon tie, cream long-sleeved blouse, high-waisted blue A-line skirt (no pleats), cream knee socks,
-brown loafers. She is one M3D skinned actor: `assets/girl/girl.m3a` + `girl.png`, produced by `python3 tools/gen_girl.py`
-(numpy + Pillow; `build.sh` runs it when the files are missing). Mesh, skeleton, animation, texture and furniture
-colliders are all generated, so the design can be changed in that script.
+A model made with Tripo AI, auto-rigged by Tripo (`assets_src/girl_tripo_rigged.glb`): 1,388 triangles, one mesh, one 2048x2048
+painted texture, a Mixamo skeleton (65 joints, 4-influence skin weights) and no animation clips. `python3 tools/import_girl.py`
+(numpy + Pillow; `build.sh` runs it when the files are missing) turns it into what M3D loads:
 
-* **Head:** the most detailed part - skull with face relief (nose, lips, brow ridge, eye hollows), real ears, and the
-  upper lids, lid flicks and lashes as geometry in front of the painted eye. Face texture is 256x256 on a 512x256
-  8-bit atlas (128 KB; it will usually land in main RAM). Hair is flat-shaded clumps whose facet tones are baked from
-  the facet's orientation.
-* **Budget:** ~11.5k triangles (well over the 1.3k target - nothing is simplified yet), 26 bones, 38 bone-pair draw
-  calls, plus the ink outline pass. Simplifying is a later step.
-* **Clips** (frame ranges of the one file): idle, walk (speed tied to the stride), sit down, sit idle (legs dangling
-  off the big couch), stand up. 31 of the 32 allowed keyframes.
-* **Sitting:** Cross within ~1.6 units of the front of a cushion. She turns to face +X, is eased onto the cushion while
-  the sit clip plays, and stands up at the nearer end of the couch. Seat and exit points are in `app/girl_layout.h`.
-* **Collision:** circle on the floor vs couch, credenza, TV cabinet, bookshelf, floor lamp, plant pot, coffee table
-  and the walls.
-* **Camera:** third person, orbiting her upper body, pulled in so it never leaves the room.
-* **Scale:** authored in metres, drawn at `GIRL_SCALE` (2.4 world units per metre).
-* **Bone rotations** are written the way M3D's Blender exporter writes them (x, y, z negated): M3D applies the inverse
-  of each stored quaternion.
+* **Decoding:** the GLB is gltfpack output (`EXT_meshopt_compression` + `KHR_mesh_quantization`); `tools/meshopt_decode.py` is a small
+  pure-Python decoder for it (vertex codec v0, index codec v0, exponential filter). A decode is checked by the largest index being
+  exactly vertex-count - 1.
+* **Rest pose:** the export is a T-pose. The importer bakes a standing pose into the mesh with the file's own skin weights (arms 20
+  degrees off the body so they clear the skirt, elbows and hands relaxed, fingers curled), and the skeleton is exported in that pose,
+  so the clips' rotations (written for a hanging-arm rig) apply directly.
+* **Skeleton:** 65 Mixamo joints become 23 M3D bones: fingers merge into the hand, toes into the foot, neck into the head, clavicles into
+  the chest; four skirt-panel bones (waist pivot) and two twin-tail bones are added and assigned by texture colour (blue = skirt,
+  dark green low at the sides of the head = tails), so the skirt swings with the sit/walk clips instead of being dragged by the legs.
+* **M3D limits:** one bone per vertex (the dominant influence) and at most two bones per triangle; offending triangles are re-assigned
+  by a randomized relaxation (fixed seed) - joints therefore bend by stretching a seam strip, not by blending.
+* **Mesh repairs:** two sliver triangles (one ran 0.6 m from the face to the chest) are removed; small holes in the hair are
+  filled; the head and hair are emitted double-sided (some locks are wound inwards, ~360 extra triangles). One defect of the export
+  remains: a dark triangle across the right eye (her left, viewer's right when facing her) - it is part of the model's eyelash/eyeliner
+  geometry.
+* **Texture:** 512x512 RGB, `COLOR_5650` (512 KB, will sit in main RAM). Outline pass off (`GIRL_OUTLINE 0`): the texture has its own ink lines.
+* **Clips:** idle, walk, sit down, sit idle, stand up, from `tools/gen_girl.py`'s pose tables (31 of the 32 allowed keyframes; its
+  procedural mesh is retired). No blinking: one mesh, one texture.
 
 M3D skinned-actor facts this relies on (from AMGLib/AMG_ModelAnim.cpp): one texture per actor, <= 32 bones and
 <= 32 keyframes, one bone per vertex and <= 2 bones per triangle (checked by the generator), bone 0 translation is

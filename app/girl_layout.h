@@ -4,7 +4,7 @@
 #define GIRL_WEIGHT_GAIN 1.9921875f   /* 8-bit skin weight 255 is read as 255/128 by the GE: the model is drawn this much too big.
                                       If she turns up HALF size on the device, set this to 1.0f. */
 #define GIRL_OUTLINE 0.0280f           /* ink outline thickness, world units */
-#define GIRL_TRIS 11559
+#define GIRL_TRIS 1764
 #define GIRL_FRAMES 31
 #define GIRL_IDLE_BEGIN 0
 #define GIRL_IDLE_END 4
@@ -22,7 +22,7 @@
 #define GIRL_STAND_KEYS 4
 #define GIRL_SITIDLE_KEYS 4
 /* distance covered by one full walk cycle (two steps), world units */
-#define GIRL_STRIDE 3.0384f
+#define GIRL_STRIDE 3.3582f
 #define GIRL_RADIUS 0.456f            /* collision radius on the floor */
 
 struct GirlBox    { float x0, z0, x1, z1; };
@@ -46,3 +46,7 @@ static const GirlSeat kGirlSeats[] = {
   { -6.500f, -2.200f, -5.100f, -4.600f },
   { -6.500f, -3.853f, -5.100f, -4.600f },
 };
+#define GIRL_TEX_PSM COLOR_5650   /* girl.png is a 512x512 RGB image */
+#undef GIRL_OUTLINE
+#define GIRL_OUTLINE 0.0f        /* the painted texture carries its own ink lines: no second outline pass */
+#define GIRL_RIGGED 1

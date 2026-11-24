@@ -34,8 +34,8 @@ bool Girl::load(char *err, int errLen) {
   if (fd < 0) { snprintf(err, errLen, "MISSING %s", path); pspLogWrite("LOAD: %s", err); return false; }
   sceIoClose(fd);
   snprintf(path, sizeof(path), "%sassets/girl/girl.m3a", appDir());
-  /* The texture (girl.png, 8-bit palette) is found by M3D next to the .m3a. */
-  a_ = M3D_LoadSkinnedActor(path, GIRL_OUTLINE, COLOR_T8);
+  /* The texture (girl.png) is found by M3D next to the .m3a; its pixel format is GIRL_TEX_PSM (girl_layout.h). */
+  a_ = M3D_LoadSkinnedActor(path, GIRL_OUTLINE, GIRL_TEX_PSM);
   if (!a_) { snprintf(err, errLen, "BAD MODEL %s", path); pspLogWrite("LOAD: %s", err); return false; }
   M3D_SkinnedActorSetLighting(a_, 1);
   /* M3D's loader sets Scale 0.5 to cancel the GE's 255/128 skin-weight gain; we want GIRL_SCALE world units per metre. */
@@ -71,7 +71,7 @@ int Girl::nearestSeat(float *dist) const {
 
 const char *Girl::prompt() const {
   if (state_ == SEATED) return "X  stand up";
-  if (state_ == IDLE || state_ == WALK) { float d; nearestSeat(&d); if (d < kSeatReach) return "X  sit down"; }
+  if (GIRL_RIGGED && (state_ == IDLE || state_ == WALK)) { float d; nearestSeat(&d); if (d < kSeatReach) return "X  sit down"; }
   return 0;
 }
 
@@ -130,7 +130,7 @@ void Girl::update(float dt, const Input &in) {
     px_ += sinf(heading_) * speed_ * dt;
     pz_ += -cosf(heading_) * speed_ * dt;
     collide();
-    if (in.interact) {
+    if (in.interact && GIRL_RIGGED) {
       float d; int s = nearestSeat(&d);
       if (d < kSeatReach) {
         seat_ = s; state_ = SITTING; t_ = 0; speed_ = 0;
