@@ -4,6 +4,10 @@ A lava lamp whose bubbles are born from the PSP's hardware random number generat
 
 It runs on a real PSP-1000.
 
+![Compact HUD: the girl standing next to the lamp](img/20261202022826.png)
+
+*Compact HUD. The girl stands beside the lamp in the 1970s living room, with the bookshelf, the orange wall art and the green armchair around her. The strip at the bottom shows the latest KIRK record as hex, 4148 draws so far at 99 draws per second, 19 bubbles alive and 30 fps.*
+
 ## How KIRK drives the lamp
 
 * A kernel helper (`kcall.prx`, built from `kernel/`, which is mcid's code) exposes the KIRK generator. It is embedded in the EBOOT and written out next to it when the app starts.
@@ -11,6 +15,10 @@ It runs on a real PSP-1000.
 * Every bubble is created from one record (`Lava::trySpawn` in `app/lava.cpp`). Its bytes pick where the bubble pinches off, its size, temperature, heating and cooling rates, buoyancy, colour, wobble and drift. A further record every 0.25 s gives all the bubbles a sideways nudge.
 * Nothing else in the program is random. If KIRK can't be used the app stops with an error screen. There is no silent software fallback; `-DKIRK_LAVA_DEV_SOFT_RNG=ON` is an explicit, red-bannered option for emulators only, off by default.
 * The HUD shows the live record, its counter and the stream of records as they are drawn, plus the draw rate.
+
+![Full HUD with the room status line](img/20261202022745.png)
+
+*Full HUD. The top left has the controls hint, with the sit-down / stand-up prompt shown near the couch, and the top right lists the KIRK stream, the most recent draws. The TV in the corner shows colour bars. The bottom panel shows the hardware tag, draw #391 at 95 draws per second and 405 us per draw, the current 160-bit KIRK value as hex and as a bit grid, the counter, and the bubble it spawned: #2 from draw 15, with its colour, radius, temperature and position. The line above it reads ceil ON, floor ON, tv ON, lava ON 100%.*
 
 ## Controls
 
