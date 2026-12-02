@@ -1,3 +1,5 @@
 build/
-KIRK-LAVA-LAMP/
+build-release/
+dist/
+KIRK_LAVA_LAMP_*/
 __pycache__/

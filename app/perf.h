@@ -20,6 +20,12 @@
 #pragma once
 #include <stdint.h>
 
+/* KLL_PERF=0 (build.sh release) compiles the profiler out: every call below becomes a no-op and nothing
+ * is measured or logged. Default 1. */
+#ifndef KLL_PERF
+#define KLL_PERF 1
+#endif
+
 /* OSLib entry point inside libM3D.a: sceGuFinish + sceGuSync(0,0). Guarded by osl_isDrawingStarted,
  * so calling it before M3D_updateScreen() (which calls it again) is safe. */
 extern "C" void oslEndDrawing(void);
@@ -72,6 +78,7 @@ struct PerfContext {
   unsigned vramUsed, vramTotal;   /* raw M3D_GetUsedVRAM / M3D_GetTotalVRAM values */
 };
 
+#if KLL_PERF
 void perfInit(void);
 /* Charges the time since the previous mark to `b`; returns that time in microseconds. */
 uint32_t perfMark(PerfBucket b);
@@ -91,3 +98,16 @@ void perfGpuMark(int item, PerfGpuClass cls);
 /* Static per-item info for the one-time model table in the log. */
 void perfItemInfo(int item, const char *name, unsigned verts, unsigned tris, int lit /*0 off,1 on,2 varies*/);
 void perfLogModelTable(void);
+#else
+static inline void perfInit(void) {}
+static inline uint32_t perfMark(PerfBucket) { return 0; }
+static inline void perfFrameTop(void) {}
+static inline void perfCount(PerfCounter, int = 1) {}
+static inline void perfContext(const PerfContext &) {}
+static inline void perfGpuInit(void) {}
+static inline void perfGpuHarvest(void) {}
+static inline void perfGpuBegin(void) {}
+static inline void perfGpuMark(int, PerfGpuClass) {}
+static inline void perfItemInfo(int, const char *, unsigned, unsigned, int) {}
+static inline void perfLogModelTable(void) {}
+#endif

@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#if KLL_PERF
+
 #define PERF_WINDOW_US  1000000ULL
 #define PERF_MAX_MARKS  128
 #define PERF_TOP_ITEMS  16
@@ -256,3 +258,5 @@ void perfFrameTop(void) {
   g_prevTop = t;
   if (t - g_winStart >= PERF_WINDOW_US) report(t);
 }
+
+#endif /* KLL_PERF */

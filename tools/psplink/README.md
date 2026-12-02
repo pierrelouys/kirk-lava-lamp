@@ -1,6 +1,6 @@
 # PSPLink workflow
 
-`run.sh` (or `run.ps1` on Windows) loads `KIRK-LAVA-LAMP/kirk-lava-lamp.prx` on a PSP running PSPLink.
+`run.sh` (or `run.ps1` on Windows) loads `dist/psplink/kirk-lava-lamp.prx` on a PSP running PSPLink.
 
 ## When elevation is asked for
 

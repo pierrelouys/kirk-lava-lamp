@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs KIRK LAVA LAMP on a PSP through PSPLink.
-#   1. runs ./build.sh if KIRK-LAVA-LAMP/kirk-lava-lamp.prx does not exist yet
+#   1. runs ./build.sh psplink if dist/psplink/kirk-lava-lamp.prx does not exist yet
 #   2. attaches the PSP over USB with PowerShell/usbipd-win (WSL only, only if not already visible)
 #   3. starts usbhostfs_pc (with sudo only if the USB device is not accessible without it)
 #   4. loads and starts the PRX
@@ -11,7 +11,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 APP="kirk-lava-lamp"
-OUT="$ROOT/KIRK-LAVA-LAMP"
+OUT="$ROOT/dist/psplink"
 PORT="${PSPLINK_PORT:-10000}"
 
 say()  { printf '\033[1;34m[psplink]\033[0m %s\n' "$*"; }
@@ -30,7 +30,7 @@ fi
 export PSPDEV PATH="$PSPDEV/bin:$PATH"
 
 # 1) build only if there is no prx yet
-[[ -s "$OUT/$APP.prx" ]] || "$ROOT/build.sh"
+[[ -s "$OUT/$APP.prx" ]] || "$ROOT/build.sh" psplink
 [[ -s "$OUT/$APP.prx" ]] || die "$OUT/$APP.prx missing after build."
 
 for t in usbhostfs_pc pspsh timeout; do
