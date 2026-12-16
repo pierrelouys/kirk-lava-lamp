@@ -1,5 +1,7 @@
 #include "lava.h"
 #include "perf.h"
+#include "vfpu.h"
+#include "cull.h"
 #include "assets_manifest.h"
 #include "psp-log.h"
 #include <pspkernel.h>
@@ -12,6 +14,38 @@ static inline float sstep(float a, float b, float x) {
   float t = clampf((x - a) / (b - a), 0.f, 1.f); return t * t * (3.f - 2.f * t);
 }
 static inline float byte01(uint8_t b) { return (float)b * (1.0f / 255.0f); }
+
+/* Soft repulsion of one blob pair on the VFPU. a and b are 16-byte aligned {x, y, z, r}.
+ * d = b - a; if |d| < 0.85 (ra + rb) and |d| > 1e-4 both move apart by d * 0.25 (md - |d|) / |d|, else nothing. */
+static inline void vfRepel(float *a, float *b) {
+  const float kMd = 0.85f, kPush = 0.25f, kEps = 1e-4f;
+  __asm__ volatile (
+    "lv.q     C000, 0(%0)\n"
+    "lv.q     C010, 0(%1)\n"
+    "mtv      %2, S100\n"
+    "mtv      %3, S101\n"
+    "mtv      %4, S102\n"
+    "vsub.t   C020, C010, C000\n"
+    "vdot.t   S110, C020, C020\n"
+    "vsqrt.s  S111, S110\n"                /* d */
+    "vadd.s   S112, S003, S013\n"
+    "vmul.s   S112, S112, S100\n"          /* md */
+    "vsub.s   S113, S112, S111\n"
+    "vzero.s  S120\n"
+    "vmax.s   S113, S113, S120\n"          /* max(md - d, 0) */
+    "vmul.s   S113, S113, S101\n"
+    "vmax.s   S121, S111, S102\n"
+    "vrcp.s   S121, S121\n"                /* 1 / max(d, eps) */
+    "vmul.s   S113, S113, S121\n"
+    "vsge.s   S122, S111, S102\n"          /* d >= eps */
+    "vmul.s   S113, S113, S122\n"
+    "vscl.t   C030, C020, S113\n"
+    "vsub.t   C000, C000, C030\n"
+    "vadd.t   C010, C010, C030\n"
+    "sv.q     C000, 0(%0)\n"
+    "sv.q     C010, 0(%1)\n"
+  : : "r"(a), "r"(b), "r"(kMd), "r"(kPush), "r"(kEps) : "memory");
+}
 
 void Lava::init(M3D_Model *blobModels[3], M3D_Model *dome) {
   memset(&last_, 0, sizeof(last_));
@@ -36,12 +70,13 @@ int Lava::active() const {
 }
 
 void Lava::trySpawn(Blob &b) {
+  PERF_ZONE(PZ_LAVA_SPAWN);
   KirkRecord rec;
   if (!kirkFeedTake(&rec)) { b.idle = 0.15f; return; }     /* wait for entropy */
   used_++;
   const uint8_t *q = rec.rnd;
   float ang = byte01(q[0]) * 6.2831853f;
-  float rad = sqrtf(byte01(q[1])) * (GLASS_R * 0.55f);
+  float rad = vf_sqrtf(byte01(q[1])) * (GLASS_R * 0.55f);
   b.r    = 0.17f + byte01(q[2]) * 0.20f;
   b.T    = 0.90f + byte01(q[3]) * 0.10f;
   b.kh   = 0.15f + byte01(q[4]) * 0.15f;
@@ -53,7 +88,7 @@ void Lava::trySpawn(Blob &b) {
   b.vx   = (byte01(q[10]) - 0.5f) * 0.10f;
   b.vz   = (byte01(q[11]) - 0.5f) * 0.10f;
   b.idle = 1.5f + byte01(q[12]) * 6.0f;      /* rest time AFTER this bubble returns to the pool */
-  b.x = rad * cosf(ang); b.z = rad * sinf(ang);
+  { float sa, ca; vf_sincos(ang, &sa, &ca); b.x = rad * ca; b.z = rad * sa; }
   b.y = poolH_ + b.r * 0.9f; b.vy = 0.02f; b.age = 0; b.grow = 0.35f; b.active = true;
   /* The palette is represented by one of three independently loaded,
    * pre-textured models.  Avoid runtime texture swaps: M3D_ModelSetTexture
@@ -115,7 +150,7 @@ void Lava::update(float dt, bool lampOn) {
     b.vz += kickz[i] + (-1.5f * b.vz) * dt;
     b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
     float lim = GLASS_R - b.r * 0.85f; if (lim < 0.05f) lim = 0.05f;
-    float rho = sqrtf(b.x * b.x + b.z * b.z);
+    float rho = vf_sqrtf(b.x * b.x + b.z * b.z);
     if (rho > lim) {
       float s = lim / rho; b.x *= s; b.z *= s;
       float nx = b.x / lim, nz = b.z / lim, vn = b.vx * nx + b.vz * nz;
@@ -127,30 +162,29 @@ void Lava::update(float dt, bool lampOn) {
     }
   }
   /* soft blob-blob repulsion so bubbles overlap a little but never merge completely */
+  {
+  PERF_ZONE(PZ_LAVA_REPEL);
   for (int i = 0; i < LAVA_MAX_BLOBS; ++i) for (int j = i + 1; j < LAVA_MAX_BLOBS; ++j) {
     Blob &a = blobs_[i], &b = blobs_[j];
     if (!a.active || !b.active) continue;
-    float dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
-    float d = sqrtf(dx * dx + dy * dy + dz * dz), md = (a.r + b.r) * 0.85f;
-    if (d < md && d > 1e-4f) {
-      float k = (md - d) * 0.25f / d;
-      a.x -= dx * k; a.y -= dy * k; a.z -= dz * k;
-      b.x += dx * k; b.y += dy * k; b.z += dz * k;
-    }
+    vfRepel(&a.x, &b.x);
+  }
   }
   float target = 0.10f + 0.055f * (float)idleCount;
   poolH_ += (target - poolH_) * clampf(dt * 1.5f, 0.f, 1.f);
 }
 
 void Lava::renderOpaque(bool lit) {
+  PERF_ZONE(PZ_LAVA_DRAW);
   const float ox = LAMP_X, oy = GLASS_Y0, oz = LAMP_Z;
   for (int i = 0; i < LAVA_MAX_BLOBS; ++i) {
     Blob &b = blobs_[i];
     if (!b.active) continue;
-    float wob = 0.07f * sinf(b.age * b.wf + b.wp);
+    float wob = 0.07f * vf_sinf(b.age * b.wf + b.wp);
     float sy = 1.f + clampf(fabsf(b.vy) * 1.2f, 0.f, 0.45f) + wob;
-    float sx = 1.f / sqrtf(sy);
+    float sx = vf_rsqrtf(sy);
     float s = b.r * (0.4f + 0.6f * b.grow);
+    if (!cullSphere(ox + b.x, oy + b.y, oz + b.z, 1.04f * s * (sx > sy ? sx : sy))) continue;   /* blob model radius is 1.03 */
     M3D_Model *model = (b.pal >= 0 && b.pal < 3) ? blobModels_[b.pal] : blobModels_[0];
     if (!model) continue;
     M3D_ModelSetPosition(model, 0, ox + b.x, oy + b.y, oz + b.z);
@@ -160,6 +194,8 @@ void Lava::renderOpaque(bool lit) {
     perfCount(PC_MODELS);
     perfGpuMark(PG_LAVA_BLOBS, PGC_LAVA);
   }
+  { float dr = GLASS_R * 0.97f; if (poolH_ > dr) dr = poolH_;
+    if (!cullSphere(ox, oy + 0.5f * poolH_, oz, 1.16f * dr)) return; }     /* dome model: centre (0, .5, 0), radius 1.15 */
   M3D_ModelSetPosition(dome_, 0, ox, oy, oz);
   M3D_ModelSetScale(dome_, 0, GLASS_R * 0.97f, poolH_, GLASS_R * 0.97f);
   M3D_ModelSetLighting(dome_, 0, lit ? 1 : 0);

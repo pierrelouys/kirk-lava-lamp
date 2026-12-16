@@ -694,11 +694,51 @@ def build_pendant():
 
 
 # ---- credenza -----------------------------------------------------------------
+SWITCH_X, SWITCH_Y = 0.0, 2.5   # main-room-light wall switch: front wall (z = RZ1), straight opposite the lava lamp
+DOOR_X, DOOR_W, DOOR_H = -2.2, 2.2, 4.7   # door in the front wall (decoration; the girl does not use it)
+
+
+def _front(m, mesh, x, y, d):
+    """put a mesh authored around its own origin at (x, y) on the front wall, d units into the room"""
+    m.merge(mesh.xform(T(x, y, RZ1 - d)))
+
+
+def build_switch(on):
+    """Wall plate + rocker on the FRONT wall (the room is towards -z from there). The rocker's top edge is proud when the light is ON,
+    its bottom edge when OFF."""
+    m = Mesh()
+    _front(m, box(0.36, 0.58, 0.05, uv=(0, 0, 1, 1)), SWITCH_X, SWITCH_Y, 0.025)
+    _front(m, box(0.15, 0.32, 0.07, uv=(0, 0, 1, 1)).xform(RX(-16 if on else 16)), SWITCH_X, SWITCH_Y, 0.075)
+    return m
+
+
+def build_door():
+    """Six-panel door in the front wall: (slab + raised panels, casing, knob). Everything stands at least 0.14 off the wall so it
+    clears the 0.12 baseboard that runs behind it."""
+    slab = Mesh(); frame = Mesh(); knob = Mesh()
+    sw = DOOR_W - 0.04
+    _front(slab, box(sw, DOOR_H, 0.11, uv=(0, 0, 1, 1)), DOOR_X, DOOR_H / 2, 0.085)
+    pw = (sw - 0.45) / 2
+    for cx in (-(pw / 2 + 0.11), pw / 2 + 0.11):
+        for (cy, ph) in ((0.95, 1.25), (2.55, 1.35), (3.95, 0.95)):
+            _front(slab, box(pw, ph, 0.04, uv=(0.15, 0.15, 0.85, 0.85)), DOOR_X + cx, cy, 0.155)
+    cw = 0.2; cd = 0.16; top = DOOR_H + 0.25
+    for sx in (-1, 1):
+        _front(frame, box(cw, top, cd, uv=(0, 0, 1, 1)), DOOR_X + sx * (DOOR_W / 2 + cw / 2), top / 2, cd / 2)
+    _front(frame, box(DOOR_W + 2 * cw, 0.25, cd, uv=(0, 0, 1, 1)), DOOR_X, DOOR_H + 0.125, cd / 2)
+    kx = DOOR_X + DOOR_W / 2 - 0.28; ky = 2.4
+    _front(knob, cylinder(0.13, 0.03, 12).xform(RX(-90)), kx, ky, 0.14)               # rosette (RX(-90): the axis points into the room)
+    _front(knob, cylinder(0.025, 0.2, 8).xform(RX(-90)), kx, ky, 0.15)                # neck
+    _front(knob, sphere(0.09, 12, 8), kx, ky, 0.36)
+    return slab, frame, knob
+
+
 def build_credenza():
+    # 7.4 m long: every box is cut into <= TRIM_SEG cells, or the GE drops its triangles when the viewer is close (see box())
     m = Mesh(); x0, x1, z0, z1 = -3.7, 3.7, RZ0 + 0.02, RZ0 + 1.52
-    body = box(x1 - x0, CRED_TOP - 0.6, z1 - z0, uv=(0, 0, 1, 1)).xform(T((x0 + x1) / 2, (CRED_TOP + 0.6) / 2, (z0 + z1) / 2))
+    body = box(x1 - x0, CRED_TOP - 0.6, z1 - z0, uv=(0, 0, 1, 1), seg=TRIM_SEG).xform(T((x0 + x1) / 2, (CRED_TOP + 0.6) / 2, (z0 + z1) / 2))
     m.merge(body)
-    m.merge(box(x1 - x0 + 0.14, 0.09, z1 - z0 + 0.1).xform(T((x0 + x1) / 2, CRED_TOP - 0.045, (z0 + z1) / 2)))
+    m.merge(box(x1 - x0 + 0.14, 0.09, z1 - z0 + 0.1, seg=TRIM_SEG).xform(T((x0 + x1) / 2, CRED_TOP - 0.045, (z0 + z1) / 2)))
     # legs: tapered, splayed slightly
     for sx in (x0 + 0.35, x1 - 0.35):
         for sz in (z0 + 0.3, z1 - 0.3):
@@ -710,9 +750,9 @@ def build_credenza():
     pulls = Mesh()
     for i in range(3):
         cx = x0 + 0.15 + w * (i + 0.5)
-        m.merge(box(w - 0.06, CRED_TOP - 0.85, 0.03, uv=door_uv).xform(T(cx, (CRED_TOP + 0.6) / 2, fz)))
-        m.merge(box(w - 0.06, 0.02, 0.012, col=(70, 70, 70)).xform(T(cx, 0.78, fz + 0.012)))
-        m.merge(box(w - 0.06, 0.02, 0.012, col=(70, 70, 70)).xform(T(cx, CRED_TOP - 0.38, fz + 0.012)))
+        m.merge(box(w - 0.06, CRED_TOP - 0.85, 0.03, uv=door_uv, seg=TRIM_SEG).xform(T(cx, (CRED_TOP + 0.6) / 2, fz)))
+        m.merge(box(w - 0.06, 0.02, 0.012, col=(70, 70, 70), seg=TRIM_SEG).xform(T(cx, 0.78, fz + 0.012)))
+        m.merge(box(w - 0.06, 0.02, 0.012, col=(70, 70, 70), seg=TRIM_SEG).xform(T(cx, CRED_TOP - 0.38, fz + 0.012)))
         px = cx + (w * 0.33 if i != 1 else -w * 0.33)
         pulls.merge(cylinder(0.05, 0.05, 10).xform(RX(90)).xform(T(px, (CRED_TOP + 0.6) / 2, fz + 0.04)))
     return m, pulls
@@ -854,7 +894,8 @@ def build_floor_lamp():
     cx, cz = -7.7, 2.3
     for k in range(3):
         a = k * 2 * math.pi / 3
-        leg = cylinder(0.05, 3.0, 8, caps=False).xform(RZ(math.degrees(0.22))).xform(RY(-math.degrees(a)))
+        # feet spread on the floor, tops meet on the pole: tilt, then slide the leg so its top sits on the axis, then spin
+        leg = cylinder(0.05, 3.0, 8, caps=False).xform(RZ(math.degrees(0.22))).xform(T(3.0 * math.sin(0.22), 0, 0)).xform(RY(-math.degrees(a)))
         stand.merge(leg.xform(T(cx, 0, cz)))
     stand.merge(cylinder(0.06, 1.5, 8, caps=False).xform(T(cx, 2.9, cz)))
     shade.merge(lathe([(0.0, 0.0), (0.95, 0.0), (0.95, 0.0), (0.84, 1.0), (0.84, 1.0), (0, 1.0)], 24).xform(T(cx, 4.0, cz)))
@@ -991,6 +1032,8 @@ def main():
     def put(name, mesh):
         stats[name] = mesh.save(name)
 
+    put("switch_on", build_switch(True)); put("switch_off", build_switch(False))
+    ds, df, dk = build_door(); put("door", ds); put("door_frame", df); put("door_knob", dk)
     put("floor", build_floor())
     b, l, r, f = build_walls()
     put("wall_back", b); put("wall_left", l); put("wall_right", r); put("wall_front", f)
@@ -1026,6 +1069,7 @@ def main():
         fh.write("#define CRED_TOP %.3ff\n" % CRED_TOP)
         fh.write("#define PENDANT_Y %.3ff\n#define PENDANT_X 0.0f\n#define PENDANT_Z -1.0f\n" % (RH - 1.35))
         fh.write("#define TV_X %.3ff\n#define TV_Z %.3ff\n#define TV_LIGHT_Y 2.9f\n" % (TV_POS[0] - 0.9, TV_POS[1] + 0.2))
+        fh.write("#define SWITCH_X %.3ff\n#define SWITCH_Y %.3ff\n#define SWITCH_Z %.3ff\n" % (SWITCH_X, SWITCH_Y, RZ1))
         fh.write("#define FLOORLAMP_X -7.7f\n#define FLOORLAMP_Z 2.3f\n#define FLOORLAMP_Y 4.5f\n")
     # app icon
     icon = Image.new("RGB", (144, 80), (36, 22, 14)); d = ImageDraw.Draw(icon)

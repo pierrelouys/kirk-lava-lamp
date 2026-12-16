@@ -6,6 +6,7 @@
 #   ./build.sh all       build every target (EBOOT and the PSPLink PRX) with the profiler, package the release,
 #                        stage dist/psplink/ and run the PRX through PSPLink
 #   ./build.sh psplink   build every target and stage dist/psplink/ only
+#   ./build.sh ppsspp    TEMP: EBOOT with KIRK switched off (software PRNG, no kcall.prx) for PPSSPP -> dist/ppsspp/ (EBOOT.PBP + assets/)
 #   ./build.sh clean
 #
 # The release folder holds the EBOOT, assets/, README, LICENSE and THIRD_PARTY_NOTICES.md. The PRX is for PSPLink only:
@@ -18,6 +19,8 @@ WHAT="${1:-psp}"
 APP="kirk-lava-lamp"
 BUILD="$ROOT/build"
 BUILD_REL="$ROOT/build-release"
+BUILD_PPSSPP="$ROOT/build-ppsspp"
+DIST_PPSSPP="$ROOT/dist/ppsspp"
 DIST_PSPLINK="$ROOT/dist/psplink"
 # Release folder: PROJECT_NAME_YYYYMMDD, never longer than 31 characters (the name part is cut to fit).
 RELNAME_BASE="KIRK_LAVA_LAMP"
@@ -78,12 +81,22 @@ package_release() {
   say "Release: $RELEASE"
 }
 
+stage_ppsspp() {
+  local pbp="$BUILD_PPSSPP/eboot/EBOOT.PBP"
+  [[ -s "$pbp" ]] || die "$pbp was not produced."
+  rm -rf "$DIST_PPSSPP"; mkdir -p "$DIST_PPSSPP"
+  cp -f "$pbp" "$DIST_PPSSPP/EBOOT.PBP"
+  cp -r "$ROOT/assets" "$DIST_PPSSPP/assets"
+  say "PPSSPP folder (KIRK OFF): $DIST_PPSSPP"
+}
+
 stage_psplink() {
   local prx="$BUILD/prx/$APP.prx"
   [[ -s "$prx" ]] || die "$prx was not produced."
   mkdir -p "$DIST_PSPLINK"
   rm -f "$DIST_PSPLINK/$APP.prx"; rm -rf "$DIST_PSPLINK/assets"
   cp -f "$prx" "$DIST_PSPLINK/$APP.prx"
+  rm -f "$DIST_PSPLINK/$APP.elf"; [[ -s "$BUILD/prx/$APP" ]] && cp -f "$BUILD/prx/$APP" "$DIST_PSPLINK/$APP.elf"   # unstripped, for tools/psplink/sym.sh
   cp -r "$ROOT/assets" "$DIST_PSPLINK/assets"
   say "PSPLink folder: $DIST_PSPLINK"
 }
@@ -100,6 +113,12 @@ case "$WHAT" in
     configure_release
     cmake --build "$BUILD_REL" --target "$APP" --parallel "$JOBS"
     package_release
+    ;;
+  ppsspp)
+    generate_assets
+    cmake -S "$ROOT" -B "$BUILD_PPSSPP" -DCMAKE_TOOLCHAIN_FILE="$PSPDEV/psp/share/pspdev.cmake" -DKIRK_LAVA_NO_KIRK=ON
+    cmake --build "$BUILD_PPSSPP" --target "$APP" --parallel "$JOBS"
+    stage_ppsspp
     ;;
   psplink)
     generate_assets
@@ -119,8 +138,8 @@ case "$WHAT" in
     exec "$ROOT/tools/psplink/run.sh"
     ;;
   clean)
-    rm -rf "$BUILD" "$BUILD_REL" "$ROOT"/"$RELNAME_BASE"_[0-9]*/ "$ROOT/dist" "$ROOT/KIRK-LAVA-LAMP"
+    rm -rf "$BUILD" "$BUILD_REL" "$BUILD_PPSSPP" "$ROOT"/"$RELNAME_BASE"_[0-9]*/ "$ROOT/dist" "$ROOT/KIRK-LAVA-LAMP"
     ;;
   *)
-    echo "usage: $0 [psp|release|psplink|all|clean]" >&2; exit 2 ;;
+    echo "usage: $0 [psp|release|ppsspp|psplink|all|clean]" >&2; exit 2 ;;
 esac

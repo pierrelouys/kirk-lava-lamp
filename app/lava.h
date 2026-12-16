@@ -34,10 +34,13 @@ public:
   float flash() const { return flash_; }
 private:
   struct Blob {
-    bool active;
-    float x, y, z, vx, vy, vz, r, T, kh, kc, A, wf, wp, age, idle, grow;
-    int pal;
-  };
+    float x, y, z, r;            /* one 16-byte quad: the VFPU repulsion loads it whole */
+    float vx, vy, vz, T;
+    float kh, kc, A, wf;
+    float wp, age, idle, grow;
+    int   pal;
+    bool  active;
+  } __attribute__((aligned(16)));
   void trySpawn(Blob &b);
   Blob blobs_[LAVA_MAX_BLOBS];
   M3D_Model *blobModels_[3];

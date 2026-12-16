@@ -9,6 +9,11 @@ extern "C" {
 int pspLogOpen(const char *path);
 int pspLogWrite(const char *format, ...);
 void pspLogClose(void);
+/* After this, pspLogWrite only copies into a RAM ring; a writer thread does the Memory Stick I/O. */
+int pspLogStartAsync(void);   /* returns the writer thread id */
+void pspLogFlush(void);
+/* Totals since the last call; the call resets them. */
+void pspLogStats(unsigned *lines, unsigned *bytes, unsigned *dropped, unsigned *writeUs, unsigned *writeMaxUs);
 
 #ifdef __cplusplus
 }

@@ -2,6 +2,8 @@
 #include "psp-log.h"
 #include <pspkernel.h>
 #include <pspgu.h>
+#include <pspdisplay.h>
+#include <psppower.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -44,6 +46,98 @@ static int         g_ilit[PG_ITEMS];
 
 static inline unsigned long long nowUs(void) { return sceKernelGetSystemTimeWide(); }
 
+/* ---- detail ---- */
+#define HITCH_US 42000u        /* the lamp runs at 30 fps (33.4 ms); above this a vblank was missed */
+#define HITCH_PER_WINDOW 6
+static const char *kZone[PZ_COUNT] = { "girl_upd", "girl_collide", "girl_draw", "lava_spawn", "lava_repel", "lava_draw",
+                                       "hud_text", "hud_rect", "hud_bits" };
+static unsigned g_zUs[PZ_COUNT], g_zN[PZ_COUNT], g_zMax[PZ_COUNT], g_mUs[PG_ITEMS];
+static volatile unsigned g_kCalls, g_kDraws, g_kUs, g_kMax, g_kFail;
+static unsigned long long g_acc0[PB_COUNT];
+static unsigned g_vb[4], g_lastVb, g_hitches;
+static volatile unsigned g_serial;
+static volatile int g_lastMark;
+#define MAX_THREADS 6
+static struct { SceUID id; const char *name; unsigned long long clk; unsigned ip, tp; } g_th[MAX_THREADS];
+static int g_nth;
+static unsigned long long g_idle0; static unsigned g_switch0;
+
+void perfZoneAdd(PerfZoneId z, unsigned us) { g_zUs[z] += us; g_zN[z]++; if (us > g_zMax[z]) g_zMax[z] = us; }
+void perfCpuItem(int item, unsigned us) { if (item >= 0 && item < PG_ITEMS) g_mUs[item] += us; }
+void perfKirk(unsigned us, int got) {
+  g_kCalls++; g_kUs += us; if (us > g_kMax) g_kMax = us;
+  if (got > 0) g_kDraws += got; else g_kFail++;
+}
+static unsigned long long clk64(const SceKernelSysClock &c) { return ((unsigned long long)c.hi << 32) | c.low; }
+void perfThread(SceUID id, const char *name) {
+  if (id >= 0 && g_nth < MAX_THREADS) { g_th[g_nth].id = id; g_th[g_nth].name = name; g_nth++; }
+}
+
+/* Logs where the main thread was if frames stop arriving. Flushes itself: a spinning main thread starves the writer. */
+static int watchdog(SceSize, void *) {
+  unsigned last = 0; int same = 0;
+  for (;;) {
+    sceKernelDelayThread(1000000);
+    if (g_serial && g_serial == last) {
+      if (++same == 4) { pspLogWrite("[KLL-WD] no new frame for %ds: frame=%u last finished bucket=%s", same, last, kName[g_lastMark]); pspLogFlush(); }
+    } else same = 0;
+    last = g_serial;
+  }
+  return 0;
+}
+
+/* Threads, KIRK, zones, CPU submit per model, vblanks, memory and logger cost for the window just ended. */
+static void reportDetail(unsigned long long winUs, unsigned frames) {
+  char l[900]; int n;
+  const double f = 1000.0 * frames;
+
+  n = snprintf(l, sizeof(l), "[KLL-DIAG] zones ms/frame(calls/frame,max_us):");
+  for (int i = 0; i < PZ_COUNT; ++i)
+    n += snprintf(l + n, sizeof(l) - n, " %s=%.2f(%.1f,%u)", kZone[i], g_zUs[i] / f, (double)g_zN[i] / frames, g_zMax[i]);
+  pspLogWrite("%s", l);
+
+  n = snprintf(l, sizeof(l), "[KLL-DIAG] cpu submit top ms/frame:");
+  for (int k = 0; k < 10; ++k) {
+    int best = -1;
+    for (int i = 0; i < PG_ITEMS; ++i) if (g_mUs[i] && (best < 0 || g_mUs[i] > g_mUs[best])) best = i;
+    if (best < 0) break;
+    n += snprintf(l + n, sizeof(l) - n, " %s=%.2f", g_iname[best] ? g_iname[best] : "?", g_mUs[best] / f);
+    g_mUs[best] = 0;
+  }
+  pspLogWrite("%s", l);
+
+  SceKernelSystemStatus ss; memset(&ss, 0, sizeof(ss)); ss.size = sizeof(ss);
+  n = snprintf(l, sizeof(l), "[KLL-DIAG] threads %%cpu(intr/thread preempts):");
+  for (int i = 0; i < g_nth; ++i) {
+    SceKernelThreadRunStatus rs; memset(&rs, 0, sizeof(rs)); rs.size = sizeof(rs);
+    if (sceKernelReferThreadRunStatus(g_th[i].id, &rs) < 0) continue;
+    unsigned long long c = clk64(rs.runClocks);
+    n += snprintf(l + n, sizeof(l) - n, " %s=%.1f(%u/%u)", g_th[i].name, (c - g_th[i].clk) * 100.0 / winUs,
+                  (unsigned)(rs.intrPreemptCount - g_th[i].ip), (unsigned)(rs.threadPreemptCount - g_th[i].tp));
+    g_th[i].clk = c; g_th[i].ip = rs.intrPreemptCount; g_th[i].tp = rs.threadPreemptCount;
+  }
+  if (sceKernelReferSystemStatus(&ss) >= 0) {
+    unsigned long long idle = clk64(ss.idleClocks);
+    n += snprintf(l + n, sizeof(l) - n, " | idle=%.1f switches=%u", (idle - g_idle0) * 100.0 / winUs, (unsigned)(ss.threadSwitchCount - g_switch0));
+    g_idle0 = idle; g_switch0 = ss.threadSwitchCount;
+  }
+  pspLogWrite("%s (first window counts since boot)", l);
+
+  unsigned kc = g_kCalls;
+  pspLogWrite("[KLL-DIAG] kirk: calls=%u draws=%u fail=%u wall_ms=%.2f avg_us=%u max_us=%u (wall time includes preemption)",
+              kc, g_kDraws, g_kFail, g_kUs / 1000.0, kc ? g_kUs / kc : 0, g_kMax);
+
+  unsigned ll, lb, ld, lu, lm;
+  pspLogStats(&ll, &lb, &ld, &lu, &lm);
+  pspLogWrite("[KLL-DIAG] sys: vblanks/frame 1:%u 2:%u 3:%u 4+:%u hitches=%u | cpu=%dMHz bus=%dMHz free=%u maxblock=%u | log lines=%u bytes=%u dropped=%u write_ms=%.1f max_us=%u",
+              g_vb[0], g_vb[1], g_vb[2], g_vb[3], g_hitches, scePowerGetCpuClockFrequencyInt(), scePowerGetBusClockFrequencyInt(),
+              (unsigned)sceKernelTotalFreeMemSize(), (unsigned)sceKernelMaxFreeMemSize(), ll, lb, ld, lu / 1000.0, lm);
+
+  memset(g_zUs, 0, sizeof(g_zUs)); memset(g_zN, 0, sizeof(g_zN)); memset(g_zMax, 0, sizeof(g_zMax));
+  memset(g_mUs, 0, sizeof(g_mUs)); memset(g_vb, 0, sizeof(g_vb)); memset(g_acc0, 0, sizeof(g_acc0));
+  g_kCalls = g_kDraws = g_kUs = g_kMax = g_kFail = 0; g_hitches = 0;
+}
+
 /* GE interrupt context: keep it to one store. */
 static void gpuSignal(int id) {
   if ((unsigned)id < PERF_MAX_MARKS) g_ts[id] = nowUs();
@@ -55,6 +149,9 @@ void perfInit(void) {
   memset(&g_ctx, 0, sizeof(g_ctx));
   g_started = false;
   g_frames = 0; g_worstUs = 0;
+  perfThread(sceKernelGetThreadId(), "main");
+  int wd = sceKernelCreateThread("kll_wd", watchdog, 0x10, 0x2000, PSP_THREAD_ATTR_USER, NULL);
+  if (wd >= 0) sceKernelStartThread(wd, 0, NULL);
   pspLogWrite("[KLL-DIAG] perf: one cpu line + gpu lines per second; every group of numbers adds up to its total");
 }
 
@@ -66,6 +163,7 @@ uint32_t perfMark(PerfBucket b) {
   uint32_t d = (uint32_t)(t - g_last);
   g_acc[b] += d;
   g_last = t;
+  g_lastMark = b;
   return d;
 }
 
@@ -228,6 +326,7 @@ static void report(unsigned long long t) {
     (void)tn;
   }
 
+  unsigned winFrames = frames;
   /* start the next window at the report instant; the cost of writing is charged to `log` in it */
   memset(g_acc, 0, sizeof(g_acc));
   memset(g_cnt, 0, sizeof(g_cnt));
@@ -239,6 +338,7 @@ static void report(unsigned long long t) {
 
   pspLogWrite("%s", line);
   if (haveGpu) { pspLogWrite("%s", gline); pspLogWrite("%s", tline); }
+  reportDetail(totalUs, winFrames);
   perfMark(PB_LOG);
 }
 
@@ -256,6 +356,15 @@ void perfFrameTop(void) {
   unsigned period = (unsigned)(t - g_prevTop);
   if (period > g_worstUs) g_worstUs = period;
   g_prevTop = t;
+  g_serial++;
+  unsigned vc = sceDisplayGetVcount(), dv = vc - g_lastVb; g_lastVb = vc;
+  g_vb[dv <= 1 ? 0 : (dv >= 4 ? 3 : dv - 1)]++;
+  if (period > HITCH_US && g_hitches++ < HITCH_PER_WINDOW) {
+    char l[600]; int n = snprintf(l, sizeof(l), "[KLL-HITCH] frame=%u %.2f ms vblanks=%u blobs=%d hud=%d:", g_serial, period / 1000.0, dv, g_ctx.blobs, g_ctx.hudMode);
+    for (int i = 0; i < PB_COUNT; ++i) n += snprintf(l + n, sizeof(l) - n, " %s=%.2f", kName[i], (g_acc[i] - g_acc0[i]) / 1000.0);
+    pspLogWrite("%s", l);
+  }
+  memcpy(g_acc0, g_acc, sizeof(g_acc0));
   if (t - g_winStart >= PERF_WINDOW_US) report(t);
 }
 

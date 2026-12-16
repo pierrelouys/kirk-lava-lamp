@@ -1,0 +1,3 @@
+- 2026-12-16: VFPU frustum/sphere culling (app/cull.*, tools/gen_bounds.py), VFPU trig/sqrt/atan2 + blob repulsion, batched HUD bit grid; nothing compiled or run on device
+- 2026-12-16 tools/psplink: replaced with Yoshi's PSPLink runner (live pspsh shell, game log tail, stopunld before ldstart, sym.sh); build.sh stages the unstripped ELF; bash -n only, not run on a PSP
+- 2026-12-17 README: added the gameplay clip as an inline <video> (img/lava-lamp-clip.mp4 + poster png); not checked on GitHub

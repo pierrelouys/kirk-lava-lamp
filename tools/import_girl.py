@@ -148,6 +148,125 @@ def fill_holes_directed(P, T, max_loop=8, max_extent=0.17):
     print("directed pass: filled %d triangles" % len(new))
     return np.vstack([T, np.array(new, int)]) if new else T
 
+
+def add_missing_face_triangles(m, region=((-0.02, 0.09), (1.24, 1.40), (-9.0, -0.03)), rounds=4):
+    """The export is missing triangles on the cheek: the head interior shows through. Find triples of welded vertices whose edges are
+    open (used by one triangle or none) and which form no triangle yet, and add them (front-facing). Returns the new triangle ids."""
+    import itertools
+    R = np.array([[0, 0, 1], [0, 1, 0], [-1, 0, 0]], float)
+    new_ids = []
+    for _ in range(rounds):
+        P = m["P"] @ R.T * 1.5; T = m["T"]
+        key = {}; weld = np.zeros(len(P), int)
+        for i, p in enumerate(P): weld[i] = key.setdefault(tuple(np.round(p, 4)), len(key))
+        rep = {}
+        for i in range(len(P)): rep.setdefault(weld[i], i)
+        cnt = {}
+        for tri in T:
+            for a, b in ((0, 1), (1, 2), (2, 0)):
+                wa, wb = weld[tri[a]], weld[tri[b]]
+                if wa != wb: cnt[(min(wa, wb), max(wa, wb))] = cnt.get((min(wa, wb), max(wa, wb)), 0) + 1
+        ec = lambda a, b: cnt.get((min(a, b), max(a, b)), 0)
+        near = [w for w, i in rep.items() if region[0][0] < P[i, 0] < region[0][1] and region[1][0] < P[i, 1] < region[1][1] and region[2][0] < P[i, 2] < region[2][1]]
+        have = {tuple(sorted(weld[t])) for t in T}
+        found = None
+        for a, b, c in itertools.combinations(near, 3):
+            es = [ec(a, b), ec(b, c), ec(c, a)]
+            if tuple(sorted((a, b, c))) in have or max(es) > 1 or es.count(1) < 2: continue
+            found = (a, b, c); break
+        if not found: break
+        tri = [rep[w] for w in found]
+        n_ = np.cross(P[tri[1]] - P[tri[0]], P[tri[2]] - P[tri[0]])
+        if n_[2] > 0: tri = [tri[0], tri[2], tri[1]]
+        ids = []
+        for v in tri:
+            nv = len(m["P"])
+            for k_ in ("P", "N", "UV", "J", "W"): m[k_] = np.vstack([m[k_], m[k_][v:v + 1]])
+            ids.append(nv)
+        m["T"] = np.vstack([m["T"], np.array([ids])]); new_ids.append(len(m["T"]) - 1)
+    print("missing face triangles added: %d" % len(new_ids))
+    return m, new_ids
+
+def fix_face_uvs(m, tex, extra=()):
+    """One face triangle of the export (cheek / lower right eye) has no eye in its UV island: the texture there is hair.
+    The face is symmetric, so bake that triangle's appearance from its mirror image (the intact left eye): the triangle gets
+    fresh UVs in a free block of the texture, filled by sampling the mirrored point of the face. Returns (m, texture)."""
+    P = m["P"] @ np.array([[0, 0, 1], [0, 1, 0], [-1, 0, 0]], float).T * 1.5; UV = m["UV"]; T = m["T"]
+    S = tex.size[0]; tx = np.asarray(tex).astype(int)
+    def col(uv): return tx[int(uv[1] * (S - 1)) % S, int(uv[0] * (S - 1)) % S]
+    c = P[T].mean(axis=1)
+    face = np.where((c[:, 2] < -0.06) & (np.abs(c[:, 0]) < 0.10) & (c[:, 1] > 1.28) & (c[:, 1] < 1.44))[0]
+    def is_dark(t):
+        cc = col(UV[T[t]].mean(axis=0)); return cc.max() < 60 and abs(int(cc[1]) - int(cc[0])) < 6
+    def is_hair(t):
+        cc = col(UV[T[t]].mean(axis=0)); return cc[1] > cc[0] + 4 and cc[0] < 95
+    def area(t): return 0.5 * np.linalg.norm(np.cross(P[T[t, 1]] - P[T[t, 0]], P[T[t, 2]] - P[T[t, 0]]))
+    def on_cheek(t):
+        q = P[T[t]]; return (q[:, 1].min() > 1.32 and q[:, 1].max() < 1.38 and q[:, 2].max() < -0.06 and q[:, 2].min() > -0.095 and np.abs(q[:, 0]).max() < 0.07)
+    old = [t for t in face if (is_dark(t) or is_hair(t)) and area(t) > 0.0008 and on_cheek(t)]
+    bad = old + [t for t in extra if t not in old]
+    if not bad: print("face fix: nothing to do"); return m, tex
+    # free block in the texture: rasterize every triangle's UV footprint, dilate, find an empty square
+    from PIL import ImageDraw, ImageFilter
+    maskimg = Image.new("L", (S, S), 0); md = ImageDraw.Draw(maskimg)
+    for t in range(len(T)):
+        md.polygon([tuple(p) for p in (UV[T[t]] * (S - 1))], fill=255, outline=255)
+    cov = np.asarray(maskimg.filter(ImageFilter.MaxFilter(3))) > 0
+    B = 24
+    def find_block():
+        for y in range(4, S - B - 4, 4):
+            for x in range(4, S - B - 4, 4):
+                if not cov[y:y + B, x:x + B].any(): cov[y - 3:y + B + 3, x - 3:x + B + 3] = True; return (x, y)
+        raise AssertionError("no free texture block")
+    out = tex.copy(); px = out.load()
+    cand = [t for t in face if t not in bad and t < len(T) - len(extra) and not is_hair(t) and not is_dark(t)]
+    def tri_bary(pt, tri):
+        a, b, c_ = tri[:, :2]; v0 = b - a; v1 = c_ - a; v2 = pt - a
+        d00 = v0 @ v0; d01 = v0 @ v1; d11 = v1 @ v1; d20 = v2 @ v0; d21 = v2 @ v1; den = d00 * d11 - d01 * d01
+        if abs(den) < 1e-12: return None
+        v = (d11 * d20 - d01 * d21) / den; w = (d00 * d21 - d01 * d20) / den; u = 1 - v - w
+        return (u, v, w) if min(u, v, w) >= -1e-6 else None
+    new_uv = []
+    hi = np.asarray(m["tex"]).astype(float); SH = hi.shape[0]            # sample the ORIGINAL 2048 texture, 3x3 sub-samples per block pixel
+    def sample_hi(uv):
+        fx, fy = uv[0] * (SH - 1), uv[1] * (SH - 1); x0_, y0_ = int(fx) % SH, int(fy) % SH; x1_, y1_ = (x0_ + 1) % SH, (y0_ + 1) % SH; ax, ay = fx - int(fx), fy - int(fy)
+        return hi[y0_, x0_] * (1 - ax) * (1 - ay) + hi[y0_, x1_] * ax * (1 - ay) + hi[y1_, x0_] * (1 - ax) * ay + hi[y1_, x1_] * ax * ay
+    for t in bad:
+        free = find_block()
+        for yy in range(free[1] - 2, free[1] + B + 2):             # start from plain skin: whatever the AI texture had here is unrelated
+            for xx in range(free[0] - 2, free[0] + B + 2): px[xx, yy] = (244, 208, 159)
+        tri = P[T[t]]; xy = tri[:, :2]
+        lo = xy.min(axis=0); span = max(np.ptp(xy[:, 0]), np.ptp(xy[:, 1])); sc = (B - 8) / span
+        uvs_px = (xy - lo) * sc + 4 + np.array(free)
+        uvs_px[:, 1] = (np.array(free)[1] + B - 4) - (xy[:, 1] - lo[1]) * sc          # image y grows downwards, world y upwards
+        new_uv.append(uvs_px / (S - 1))
+        for yy in range(free[1], free[1] + B):
+            for xx in range(free[0], free[0] + B):
+                acc_ = np.zeros(3); nacc = 0
+                for sy in (-1 / 3, 0, 1 / 3):
+                    for sx_ in (-1 / 3, 0, 1 / 3):
+                        wx = (xx + sx_ - free[0] - 4) / sc + lo[0]; wy = (free[1] + B - 4 - (yy + sy)) / sc + lo[1]
+                        if tri_bary(np.array([wx, wy]), tri) is None:                    # margin pixels: pull the sample point inside
+                            d = np.linalg.norm(xy - np.array([wx, wy]), axis=1); k = int(d.argmin()); wx, wy = xy[k] * 0.85 + xy.mean(axis=0) * 0.15
+                        if t in old and not (1.322 < wy < 1.372 and 0.018 < wx < 0.066): continue
+                        mx = -wx; best = None
+                        for ct in cand:
+                            b2 = tri_bary(np.array([mx, wy]), P[T[ct]])
+                            if b2 is None: continue
+                            z = (np.array(b2) * P[T[ct]][:, 2]).sum()
+                            if best is None or z < best[0]: best = (z, ct, b2)
+                        if best is None: continue
+                        acc_ += sample_hi((np.array(best[2])[:, None] * UV[T[best[1]]]).sum(axis=0)); nacc += 1
+                if nacc: px[xx, yy] = tuple(int(round(v)) for v in acc_ / nacc)
+    for t, uvq in zip(bad, new_uv):
+        for k in range(3):
+            v = T[t, k]; nv = len(m["P"])
+            for key in ("P", "N", "UV", "J", "W"): m[key] = np.vstack([m[key], m[key][v:v + 1]])
+            m["UV"][nv] = uvq[k]; T[t, k] = nv
+    m["T"] = T
+    print("face fix: %d cheek triangle(s) baked from the mirrored face" % len(bad))
+    return m, out
+
 # ----------------------------------------------------------------------------------------------------------------------
 # pose baking: FK with world-axis rotations about each joint's posed pivot (parent first, then own rotation)
 # ----------------------------------------------------------------------------------------------------------------------
@@ -157,7 +276,9 @@ def rot_axis(axis, deg):
     return np.array([[c + x*x*(1-c), x*y*(1-c) - z*s, x*z*(1-c) + y*s], [y*x*(1-c) + z*s, c + y*y*(1-c), y*z*(1-c) - x*s], [z*x*(1-c) - y*s, z*y*(1-c) + x*s, c + z*z*(1-c)]])
 
 # desired rotations (world axes, glTF axes: the model faces +X, arms run along +/-Z, Y is up) applied after the parent's pose
-ARM_DOWN = 70.0          # degrees from the T-pose; leaves the arms 20 degrees off the body so they clear the skirt
+# ARM_DOWN 58: the arms hang 32 degrees off the body. Measured with --check: at 70 degrees 68-75 arm vertices were inside the skirt
+# (up to 3.7 cm) during idle/walk, at 58 it is 4 vertices (6 mm) in idle and 0 in walk.
+ARM_DOWN = float(os.environ.get("ARM_DOWN", 58.0))          # degrees from the T-pose; leaves the arms 20 degrees off the body so they clear the skirt
 def pose0_rotations(names):
     Q = {}
     for side, sgn in (("Left", -1.0), ("Right", 1.0)):
@@ -232,9 +353,12 @@ POSE_ALIAS = {"root": ["root"], "spine": ["spine", "spine1"], "chest": ["chest"]
               "pigL_a": ["pigL"], "pigL_b": ["pigL"], "pigR_a": ["pigR"], "pigR_b": ["pigR"]}
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("glb", nargs="?", default=GLB); ap.add_argument("--preview", metavar="DIR")
+    ap = argparse.ArgumentParser(); ap.add_argument("glb", nargs="?", default=GLB); ap.add_argument("--preview", metavar="DIR"); ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
     m = load_rigged(args.glb)
+    tex512 = m["tex"].resize((TEX, TEX), Image.LANCZOS)
+    m, new_tris = add_missing_face_triangles(m)
+    m, tex512 = fix_face_uvs(m, tex512, new_tris)
     names = m["names"]
     Pn, Nn, piv = bake_pose(m, pose0_rotations(names))
     # glTF model faces +X; the project's convention is front = -Z, feet on y = 0
@@ -254,7 +378,7 @@ def main():
     fn = np.cross(Pn[T[:, 1]] - Pn[T[:, 0]], Pn[T[:, 2]] - Pn[T[:, 0]]); dis = np.einsum("ij,ij->i", fn, Nn[T].sum(axis=1)) < 0
     cy = Pn[T].mean(axis=1)[:, 1]; dis = dis | (cy > 1.25)        # the whole head / hair is emitted double-sided: some hair locks are wound inwards
     T = np.vstack([T, T[dis][:, [0, 2, 1]]]); print("double-sided triangles: %d" % int(dis.sum()))
-    tex = m["tex"].resize((TEX, TEX), Image.LANCZOS)
+    tex = tex512
     nV = len(Pn)
 
     # ---- per-vertex candidate bones (sum of the weights that map onto each bone)
@@ -310,6 +434,7 @@ def main():
     if left:
         for t in left: print("  3-bone tri", [BNAME[bone[v]] for v in T[t]], [tuple(np.round(Pn[v],2)) for v in T[t]])
     assert not left, "%d triangles still touch three bones" % len(left)
+    is_skirt_final = is_skirt
     print("bones used %d of %d, triangles %d, vertices %d" % (len(set(bone)), len(BNAME), len(T), nV))
 
     # ---- bone pivots (posed joints; skirt panels at the waist, twin tails at the root of each tail)
@@ -332,12 +457,19 @@ def main():
     with open(g.LAYOUT_H, "a") as fh:
         fh.write("#define GIRL_TEX_PSM COLOR_5650   /* girl.png is a 512x512 RGB image */\n#undef GIRL_OUTLINE\n#define GIRL_OUTLINE 0.0f        /* the painted texture carries its own ink lines: no second outline pass */\n#define GIRL_RIGGED 1\n")
     print("wrote %s (%d bones, %d frames) and girl.png" % (os.path.join(OUT, "girl.m3a"), len(BNAME), len(frames)))
+    if args.check: clipping_report(Pn, Nn, bone, T, pv, frames, is_skirt_final)
     if args.preview: preview(args.preview, Pn, Nn, UV, bone, T, pv, frames, tex)
 
+SKIRT_KF = float(os.environ.get("SKIRT_KF", 0.65)); SKIRT_KB = float(os.environ.get("SKIRT_KB", 0.5))
 def pose_quats(pose):
-    d, dy = pose; q = {}
+    d, dy = dict(pose[0]), pose[1]; q = {}
+    # the skirt follows the legs: the front panel lifts with the forward thigh, the back panel with the rear thigh
+    rxl = d.get("thighL", (0, 0, 0))[0]; rxr = d.get("thighR", (0, 0, 0))[0]
+    d["skirtF"] = (SKIRT_KF * max(rxl, rxr, 0.0), 0, 0)
+    d["skirtB"] = (-SKIRT_KB * max(-min(rxl, rxr), 0.0), 0, 0)
+    d["skirtL"] = (0, 0, d.get("skirtL", (0, 0, 0))[2]); d["skirtR"] = (0, 0, d.get("skirtR", (0, 0, 0))[2])
     for name, (rx, ry, rz) in d.items():
-        k_ = 0.7 if name.startswith("skirt") else 1.0
+        k_ = 1.0
         for b in POSE_ALIAS.get(name, []):
             r = g.euler_q(rx * k_, ry * k_, rz * k_)
             q[BIDX[b]] = g.quat_mul(r, q[BIDX[b]]) if BIDX[b] in q else r
@@ -373,6 +505,64 @@ def write_m3a(path, P, N, UV, bone, T, pv, frames):
             out.append(" %d %.6f %.6f %.5f %.5f %.5f %.6f %.6f %.6f" % (bone[vi], UV[vi][0], UV[vi][1] - 1.0, Nf[vi][0], Nf[vi][1], Nf[vi][2], P[vi][0], P[vi][1], P[vi][2]))
     assert max(len(l) for l in out) < 120
     with open(path, "wb") as fh: fh.write((NL.join(out) + NL).encode("ascii"))
+
+
+def closest_on_tris(p, A, B, C):
+    """closest point on each of the triangles (A,B,C arrays (n,3)) to point p (Ericson, vectorized); returns points (n,3)"""
+    ab = B - A; ac = C - A; ap = p - A
+    d1 = (ab * ap).sum(1); d2 = (ac * ap).sum(1)
+    bp = p - B; d3 = (ab * bp).sum(1); d4 = (ac * bp).sum(1)
+    cp = p - C; d5 = (ab * cp).sum(1); d6 = (ac * cp).sum(1)
+    out = np.empty_like(A)
+    va = d3 * d6 - d5 * d4; vb = d5 * d2 - d1 * d6; vc = d1 * d4 - d3 * d2
+    den = va + vb + vc; den = np.where(np.abs(den) < 1e-15, 1e-15, den)
+    v = vb / den; w = vc / den
+    out = A + ab * v[:, None] + ac * w[:, None]
+    # clamp barycentrics for points outside the triangle (cheap approximation: project, then clip to the triangle)
+    u = 1 - v - w
+    outside = (u < 0) | (v < 0) | (w < 0)
+    if outside.any():
+        best = None
+        for (P0, P1) in ((A, B), (B, C), (C, A)):
+            e = P1 - P0; t = np.clip(((p - P0) * e).sum(1) / np.maximum((e * e).sum(1), 1e-15), 0, 1); q = P0 + e * t[:, None]
+            d = ((q - p) ** 2).sum(1)
+            if best is None: best = (d, q)
+            else: m_ = d < best[0]; best = (np.where(m_, d, best[0]), np.where(m_[:, None], q, best[1]))
+        out = np.where(outside[:, None], best[1], out)
+    return out
+
+def clipping_report(P, N, bone, T, pv, frames, is_skirt, verbose=True):
+    """arms must stay OUTSIDE the skirt surface, thighs/knees INSIDE it. Returns (worst arm depth, worst leg depth, per-clip table)"""
+    armb = {BIDX[n] for n in ("armL_up", "armL_lo", "handL", "armR_up", "armR_lo", "handR")}
+    legb = {BIDX[n] for n in ("thighL", "thighR", "shinL", "shinR")}
+    ai = np.where(np.isin(bone, list(armb)))[0]; li = np.where(np.isin(bone, list(legb)) & (P[:, 1] > 0.30))[0]
+    tris = T[[t for t in range(len(T)) if is_skirt[T[t]].all()]]
+    rep = {}
+    for name, (a, b_, loop) in g.CLIPS.items():
+        worst_a = 0.0; worst_l = 0.0; na = nl = 0
+        for fi in range(a, b_ + 1):
+            qd, dy = pose_quats(frames[fi]); M = fk_mats(pv, qd)
+            Ps = np.empty_like(P)
+            for q in range(len(BNAME)):
+                sel = bone == q
+                if sel.any(): Ps[sel] = P[sel] @ M[q][:3, :3].T + M[q][:3, 3]
+            Ps[:, 1] += dy
+            A_, B_, C_ = Ps[tris[:, 0]], Ps[tris[:, 1]], Ps[tris[:, 2]]
+            nrm = np.cross(B_ - A_, C_ - A_); nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+            cen = (A_ + B_ + C_) / 3.0; axis = Ps[bone == 0].mean(axis=0) if (bone == 0).any() else np.zeros(3)
+            out_dir = cen - np.array([axis[0], cen[:, 1].mean() if False else 0, axis[2]]); out_dir[:, 1] = 0
+            flip = (nrm * out_dir).sum(1) < 0; nrm[flip] *= -1
+            for idx, kind in ((ai, "arm"), (li, "leg")):
+                for v in idx[::2]:
+                    cp = closest_on_tris(Ps[v], A_, B_, C_); d = np.linalg.norm(cp - Ps[v], axis=1); k = int(d.argmin())
+                    sd = float(np.dot(Ps[v] - cp[k], nrm[k]))
+                    if kind == "arm" and sd < -0.004 and d[k] < 0.10: worst_a = max(worst_a, -sd); na += 1
+                    if kind == "leg" and sd > 0.004 and d[k] < 0.06:
+                        worst_l = max(worst_l, sd); nl += 1
+                        if verbose and os.environ.get("DBG") and name == "sit_idle" and fi == a: print("     leg vertex", np.round(Ps[v], 3), "bone", BNAME[bone[v]], "sd %.3f" % sd)
+        rep[name] = (na, worst_a, nl, worst_l)
+        if verbose: print("  clip %-9s arm-in-skirt: %4d verts (worst %.3f m)   leg-out-of-skirt: %4d verts (worst %.3f m)" % (name, na, worst_a, nl, worst_l))
+    return rep
 
 # ----------------------------------------------------------------------------------------------------------------------
 # preview: the engine's skinning (parent * T(p) R T(-p), one bone per vertex) on the exported data

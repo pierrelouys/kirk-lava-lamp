@@ -18,6 +18,9 @@
 #define TV_X 6.300f
 #define TV_Z -1.400f
 #define TV_LIGHT_Y 2.9f
+#define SWITCH_X 0.000f
+#define SWITCH_Y 2.500f
+#define SWITCH_Z 7.000f
 #define FLOORLAMP_X -7.7f
 #define FLOORLAMP_Z 2.3f
 #define FLOORLAMP_Y 4.5f

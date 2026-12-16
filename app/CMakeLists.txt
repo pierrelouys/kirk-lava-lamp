@@ -3,6 +3,8 @@ set(M3D_DIR ${CMAKE_SOURCE_DIR}/third_party/M3D)
 
 option(KIRK_LAVA_DEV_SOFT_RNG
   "EMULATOR/DEV ONLY: fall back to a software PRNG (shown in red) if KIRK is unavailable" OFF)
+option(KIRK_LAVA_NO_KIRK
+  "TEMP / PPSSPP ONLY: KIRK is switched off. kcall.prx is never loaded, KIRK is never called, the lamp runs on a software PRNG (HUD shows it as such)" OFF)
 option(KIRK_LAVA_NO_LIGHT_ATT
   "Skip the sceGuLightAtt() distance falloff (try this if lighting looks wrong)" OFF)
 
@@ -15,6 +17,7 @@ add_library(kirk-lava-lamp-objs OBJECT
   girl.cpp
   hud.cpp
   perf.cpp
+  cull.cpp
 )
 
 target_include_directories(kirk-lava-lamp-objs PRIVATE
@@ -33,6 +36,10 @@ target_compile_definitions(kirk-lava-lamp-objs PRIVATE _PSP_FW_VERSION=660)
 if(KIRK_LAVA_DEV_SOFT_RNG)
   target_compile_definitions(kirk-lava-lamp-objs PRIVATE KIRK_LAVA_DEV_SOFT_RNG=1)
   message(WARNING "KIRK_LAVA_DEV_SOFT_RNG=ON: this build can run WITHOUT the KIRK hardware RNG")
+endif()
+if(KIRK_LAVA_NO_KIRK)
+  target_compile_definitions(kirk-lava-lamp-objs PRIVATE KIRK_LAVA_NO_KIRK=1 KIRK_LAVA_DEV_SOFT_RNG=1)
+  message(WARNING "KIRK_LAVA_NO_KIRK=ON: KIRK is OFF in this build (PPSSPP / temp build)")
 endif()
 if(KIRK_LAVA_NO_LIGHT_ATT)
   target_compile_definitions(kirk-lava-lamp-objs PRIVATE KIRK_LAVA_NO_LIGHT_ATT=1)

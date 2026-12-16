@@ -1,5 +1,6 @@
 build/
 build-release/
+build-ppsspp/
 dist/
 KIRK_LAVA_LAMP_*/
 __pycache__/

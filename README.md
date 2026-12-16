@@ -8,6 +8,10 @@ It runs on a real PSP-1000.
 
 *Compact HUD. The girl stands beside the lamp in the 1970s living room, with the bookshelf, the orange wall art and the green armchair around her. The strip at the bottom shows the latest KIRK record as hex, 4148 draws so far at 99 draws per second, 19 bubbles alive and 30 fps.*
 
+<video src="img/lava-lamp-clip.mp4" poster="img/lava-lamp-clip.png" controls muted playsinline width="480"></video>
+
+*45 s, [direct link](img/lava-lamp-clip.mp4). The girl pads over to admire the wax while KIRK quietly rolls dice behind the curtain. Every blob in there was born from real hardware entropy, and she has no idea.*
+
 ## How KIRK drives the lamp
 
 * A kernel helper (`kcall.prx`, built from `kernel/`, which is mcid's code) exposes the KIRK generator. It is embedded in the EBOOT and written out next to it when the app starts.
@@ -28,21 +32,25 @@ It runs on a real PSP-1000.
 | D-pad left / right | orbit the camera |
 | D-pad up / down | raise / lower the camera |
 | R / L | camera closer / farther |
-| Cross | sit on the couch / stand up |
-| Select | HUD: full / compact / off |
-| Start | quit |
+| Cross | sit on the couch / stand up; up close to the TV, lava lamp, floor light or the wall switch (room light): turn it on or off |
+| Triangle | first person on / off: she stands still and the stick looks around (no walking) |
+| Select | HUD: full / compact / off (starts compact) |
+| Home | quit (PSP home button) |
 
 ## Build
 
     ./build.sh           EBOOT.PBP only          -> build/eboot/EBOOT.PBP
     ./build.sh release   profiler compiled out; packages KIRK_LAVA_LAMP_YYYYMMDD/ at the repo root
     ./build.sh all       builds every target with the profiler, packages the release, stages dist/psplink/ and runs the PRX through PSPLink
+    ./build.sh ppsspp    TEMP: KIRK switched off (software PRNG, no kcall.prx) -> dist/ppsspp/, for PPSSPP only
     ./build.sh psplink   builds every target and stages dist/psplink/ only
     ./build.sh clean
 
 The release folder holds the EBOOT, `assets/`, README, LICENSE and THIRD_PARTY_NOTICES.md. Copy it to `ms0:/PSP/GAME/`. The PRX is for PSPLink only: it is never in the release folder and is staged, with its own copy of `assets/`, in `dist/psplink/`. PSPLink setup is in `tools/psplink/README.md`.
 
-The profiler writes a CPU line and two GPU lines to `kirk-lava-lamp.log` once a second (`[KLL-DIAG]`). It is on in the plain build and in `all`, and compiled out of `release` (`KLL_PERF=0`). The log itself still exists in every build.
+The profiler writes a CPU line and two GPU lines to `kirk-lava-lamp.log` once a second (`[KLL-DIAG]`). It is on in the plain build and in `all`, and compiled out of `release` (`KLL_PERF=0`). The log itself still exists in every build, and is written by a background thread.
+
+Each second the profiler also logs `zones` (detail timers), `cpu submit top` (CPU time per model), `threads`, `kirk` and `sys` (vblanks per frame, clocks, memory, logger cost). Slow frames get a `[KLL-HITCH]` breakdown (first 6 per second), loading is timed as `[KLL-LOAD]`, state changes are `[KLL-EV]`, and a stall of 4 s logs `[KLL-WD]`. The timers add some cost of their own; compare against `release` for true frame rate.
 
 Everything the app reads or writes is relative to the EBOOT or PRX it was started from.
 
@@ -59,6 +67,8 @@ Every lava lamp needs someone to stare at it, so there is a girl in the room. He
 It began with a folder of reference pictures: Clarisse from *The Castle of Cagliostro* and Lana from *Future Boy Conan*. These were fed to ChatGPT's image generator on the theory that if the results were going to look like bootleg Miyazaki, they might as well look like *good* bootleg Miyazaki. One of the results, the girl standing in a T-pose like a very polite scarecrow, was then handed to Tripo3D, which turned her into a 3D model, gave her a skeleton, and asked no questions. That is how lava lamp girl was born. She has no parents, no backstory and no blinking, because she has one mesh and one texture and has made her peace with it.
 
 From there `tools/import_girl.py` crushes her into what M3D can swallow (one bone per vertex, at most 23 bones, a handful of keyframes) and she gets three moves: stand, walk, and sit on the couch and watch the wax. It is not much of a career, but she has never once complained.
+
+The importer also repairs the export (a missing cheek triangle and a cheek triangle with no eye in its UV island, baked from the mirrored side of the face), makes the skirt panels follow the thighs, and has a `--check` mode that reports arm/skirt and leg/skirt clipping for every frame of every clip (`ARM_DOWN`, `SKIRT_KF`, `SKIRT_KB` can be set from the environment).
 
 `build.sh` runs the generators only when their output is missing.
 

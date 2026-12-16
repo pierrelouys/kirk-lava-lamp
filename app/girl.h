@@ -22,6 +22,7 @@ public:
   float x() const { return px_; }
   float z() const { return pz_; }
   float heading() const { return heading_; }
+  bool  canAct() const { return state_ == IDLE || state_ == WALK; }   /* standing around: can start an action */
   bool  seated() const { return state_ == SEATED || state_ == SITTING; }
   /* text for the on-screen action prompt ("X  sit down", ...), or 0 when there is nothing to offer */
   const char *prompt() const;

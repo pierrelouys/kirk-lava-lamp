@@ -2,6 +2,7 @@
 #include "config.h"
 #include "kirk-trng.h"
 #include "psp-log.h"
+#include "perf.h"
 
 #include <pspkernel.h>
 #include <string.h>
@@ -64,10 +65,14 @@ static int feedThread(SceSize, void *) {
       continue;
     }
 #endif
+#ifdef KIRK_LAVA_NO_KIRK
+    break;   /* unreachable: the state is DEV_SOFT from the start and KIRK is never called */
+#else
     unsigned long long t0 = sceKernelGetSystemTimeWide();
     int rc = kirk_trng_bulk(g_burst, BURST);
     unsigned long long t1 = sceKernelGetSystemTimeWide();
     g_st.lastRc = rc;
+    perfKirk((unsigned)(t1 - t0), rc);
     if (rc <= 0) {
       g_st.failures++;
       if (g_st.failures == 1)
@@ -93,13 +98,18 @@ static int feedThread(SceSize, void *) {
     g_st.usPerDraw = ema;
     publish(got);
     sceKernelDelayThread(SLEEP_US);
+#endif
   }
   return 0;
 }
 
 int kirkFeedStart(void) {
   memset((void *)&g_st, 0, sizeof(g_st));
+#ifdef KIRK_LAVA_NO_KIRK
+  g_st.state = KIRK_STATE_DEV_SOFT;
+#else
   g_st.state = KIRK_STATE_LIVE;
+#endif
   g_wr = 0; g_rd = 0; g_stop = 0;
   g_thread = sceKernelCreateThread("kirk_feed", feedThread, 0x30, 0x4000, PSP_THREAD_ATTR_USER, NULL);
   if (g_thread < 0) {
@@ -113,6 +123,7 @@ int kirkFeedStart(void) {
     g_st.state = KIRK_STATE_FAILED;
     return rc;
   }
+  perfThread(g_thread, "kirk_feed");
   return 0;
 }
 

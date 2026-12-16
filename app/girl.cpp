@@ -3,6 +3,8 @@
 #include "assets_manifest.h"
 #include "app-path.h"
 #include "psp-log.h"
+#include "perf.h"
+#include "vfpu.h"
 #include <pspkernel.h>
 #include <pspgu.h>
 #include <math.h>
@@ -62,7 +64,7 @@ int Girl::nearestSeat(float *dist) const {
   int best = 0; float bd = 1e9f;
   for (int i = 0; i < (int)(sizeof(kGirlSeats) / sizeof(kGirlSeats[0])); ++i) {
     float dx = px_ - kSeatFrontX, dz = pz_ - kGirlSeats[i].z;
-    float d = sqrtf(dx * dx + dz * dz);
+    float d = vf_sqrtf(dx * dx + dz * dz);
     if (d < bd) { bd = d; best = i; }
   }
   if (dist) *dist = bd;
@@ -76,6 +78,7 @@ const char *Girl::prompt() const {
 }
 
 void Girl::collide() {
+  PERF_ZONE(PZ_GIRL_COLLIDE);
   const float R = GIRL_RADIUS;
   for (int it = 0; it < 2; ++it) {
     for (unsigned i = 0; i < sizeof(kGirlBoxes) / sizeof(kGirlBoxes[0]); ++i) {
@@ -84,7 +87,7 @@ void Girl::collide() {
       float cz = pz_ < b.z0 ? b.z0 : (pz_ > b.z1 ? b.z1 : pz_);
       float dx = px_ - cx, dz = pz_ - cz, d2 = dx * dx + dz * dz;
       if (d2 >= R * R) continue;
-      if (d2 > 1e-8f) { float d = sqrtf(d2), k = (R - d) / d; px_ += dx * k; pz_ += dz * k; }
+      if (d2 > 1e-8f) { float d = vf_sqrtf(d2), k = (R - d) / d; px_ += dx * k; pz_ += dz * k; }
       else {   /* centre inside the box: leave through the nearest side */
         float l = px_ - b.x0, r = b.x1 - px_, f = pz_ - b.z0, bk = b.z1 - pz_;
         float m = l; int side = 0;
@@ -96,7 +99,7 @@ void Girl::collide() {
       const GirlCircle &c = kGirlCircles[i];
       float dx = px_ - c.x, dz = pz_ - c.z, d2 = dx * dx + dz * dz, rr = c.r + R;
       if (d2 >= rr * rr || d2 < 1e-8f) continue;
-      float d = sqrtf(d2), k = rr / d; px_ = c.x + dx * k; pz_ = c.z + dz * k;
+      float d = vf_sqrtf(d2), k = rr / d; px_ = c.x + dx * k; pz_ = c.z + dz * k;
     }
     const float pad = R + 0.15f;
     if (px_ < ROOM_X0 + pad) px_ = ROOM_X0 + pad;
@@ -111,14 +114,15 @@ void Girl::update(float dt, const Input &in) {
   dtAvg_ += (dt - dtAvg_) * 0.1f;
   if (dtAvg_ < 1.f / 120.f) dtAvg_ = 1.f / 120.f;
 
+  const State before = state_;
   switch (state_) {
   case IDLE:
   case WALK: {
-    float mag = sqrtf(in.dirX * in.dirX + in.dirZ * in.dirZ);
+    float mag = vf_sqrtf(in.dirX * in.dirX + in.dirZ * in.dirZ);
     if (mag > 1.f) mag = 1.f;
     float want = mag * kWalkSpeed;
     if (mag > 0.05f) {
-      float target = atan2f(in.dirX, -in.dirZ);
+      float target = vf_atan2f(in.dirX, -in.dirZ);
       float diff = wrapPi(target - heading_);
       float step = kTurnRate * dt;
       heading_ = wrapPi(heading_ + (diff > step ? step : (diff < -step ? -step : diff)));
@@ -127,8 +131,7 @@ void Girl::update(float dt, const Input &in) {
     } else want = 0.f;
     if (speed_ < want) { speed_ += kAccel * dt; if (speed_ > want) speed_ = want; }
     else               { speed_ -= kAccel * dt; if (speed_ < want) speed_ = want; }
-    px_ += sinf(heading_) * speed_ * dt;
-    pz_ += -cosf(heading_) * speed_ * dt;
+    { float sh, ch; vf_sincos(heading_, &sh, &ch); px_ += sh * speed_ * dt; pz_ += -ch * speed_ * dt; }
     collide();
     if (in.interact && GIRL_RIGGED) {
       float d; int s = nearestSeat(&d);
@@ -182,6 +185,7 @@ void Girl::update(float dt, const Input &in) {
     break;
   }
   }
+  if (state_ != before) pspLogWrite("[KLL-EV] girl state %d -> %d at %.2f,%.2f", (int)before, (int)state_, px_, pz_);
 }
 
 void Girl::render() {

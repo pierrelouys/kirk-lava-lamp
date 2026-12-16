@@ -13,9 +13,12 @@
 #include "config.h"
 #include "app-path.h"
 #include "psp-log.h"
+#ifndef KIRK_LAVA_NO_KIRK
 #include "kcall-loader.h"
 #include "kirk-trng.h"
+#endif
 #include "kirk_feed.h"
+#include "interact.h"
 #include "assets_manifest.h"
 #include "lava.h"
 #include "scene.h"
@@ -23,6 +26,8 @@
 #include "girl.h"
 #include "girl_layout.h"
 #include "perf.h"
+#include "vfpu.h"
+#include "cull.h"
 
 PSP_MODULE_INFO("kirk-lava-lamp", 0, 1, 1);
 PSP_HEAP_SIZE_KB(-1024);
@@ -53,24 +58,28 @@ static void fatalScreen(const char *l1, const char *l2, const char *l3) {
     centered(g_font1, 70, RGBA(255, 80, 80, 255), l1);
     centered(g_font0, 110, RGBA(255, 255, 255, 255), l2);
     centered(g_font0, 126, RGBA(255, 200, 160, 255), l3);
-    centered(g_font0, 200, RGBA(200, 200, 200, 255), "START to exit. Details: kirk-lava-lamp.log");
+    centered(g_font0, 200, RGBA(200, 200, 200, 255), "HOME to exit. Details: kirk-lava-lamp.log");
     M3D_2DMode(0);
     M3D_ReadButtons();
-    if (M3D_KEYS->pressed.start) break;
-  }
-  pspLogClose();
-  M3D_Quit();
+  }   /* leaves through the HOME button (exit callback) */
 }
 
-static float clampf(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
+static inline float clampf(float v, float a, float b) { return vf_clampf(v, a, b); }
 
 int main(int argc, char **argv) {
   appPathInit(argc, argv);
   char logPath[320];
   snprintf(logPath, sizeof(logPath), "%s" APP_NAME ".log", appDir());
   pspLogOpen(logPath);
+  perfThread(pspLogStartAsync(), "log_writer");
+  pspLogWrite("BUILD %s %s KLL_PERF=%d", __DATE__, __TIME__, KLL_PERF);
 
   /* 1) KIRK first: load the kernel helper, run one smoke draw, before the GPU is touched */
+#ifdef KIRK_LAVA_NO_KIRK
+  /* TEMP / PPSSPP build: KIRK is off. Nothing below touches the kernel helper. */
+  pspLogWrite("KIRK: OFF in this build (KIRK_LAVA_NO_KIRK); software PRNG only");
+  bool kirkOk = true;
+#else
   int load_rc = kcallLoadPrx();
   int kirk_rc = -1;
   unsigned char smoke[20] = {0};
@@ -85,6 +94,8 @@ int main(int argc, char **argv) {
     }
   }
   bool kirkOk = (load_rc == 0 && kirk_rc == 0);
+
+#endif
 
   /* 2) graphics */
   M3D_Init(COLOR_5650, 0);
@@ -105,6 +116,7 @@ int main(int argc, char **argv) {
 #endif
   }
 
+  unsigned long long loadT0 = sceKernelGetSystemTimeWide();
   Scene scene;
   char err[160] = {0};
   loadingScreen("assets", 0, scene.totalAssets());
@@ -117,7 +129,7 @@ int main(int argc, char **argv) {
   M3D_InitMatrixSystem(42.0f, 0.5f, 100.0f, 1);
   M3D_SetMipMapping(1, 0.0f);  /* draw-time level bias; the mip levels themselves are loaded per texture in Scene::load */
 
-  RoomState room = { true, true, true, true };   /* all lights on; they stay that way until the girl can reach the switches */
+  RoomState room = { true, true, true, true };   /* all lights on; the girl switches them from up close (app/interact.h) */
   scene.configureLights(room);
 
   M3D_Model *blobModels[3] = { scene.blobModel(0), scene.blobModel(1), scene.blobModel(2) };
@@ -132,6 +144,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   perfItemInfo(PG_GIRL, "girl", GIRL_TRIS * 3, GIRL_TRIS, 1);
+  pspLogWrite("[KLL-LOAD] all assets %u ms", (unsigned)((sceKernelGetSystemTimeWide() - loadT0) / 1000));
   kirkFeedStart();
   perfInit();
   perfGpuInit();
@@ -141,7 +154,9 @@ int main(int argc, char **argv) {
   float camYaw = 0.0f, camPitch = 0.30f, camDist = 9.0f;
   girl.reset(1.5f, -2.5f, 0.0f);
   float helpTimer = 12.0f, fps = 0.f;
-  int hudMode = 0;
+  int hudMode = 1;                                  /* 0 full, 1 compact (default), 2 off */
+  /* first person (Triangle): she stands still and the stick looks around, like Ocarina of Time's first-person mode */
+  bool fpv = false; float fpvYaw = 0.f, fpvPitch = 0.f, fpvEyeY = 3.5f;
   unsigned long long last = sceKernelGetSystemTimeWide();
 
   for (;;) {
@@ -154,28 +169,51 @@ int main(int argc, char **argv) {
     perfMark(PB_OTHER);
 
     /* ---- input ----
-     * stick: walk (relative to the camera)   D-pad: orbit left/right, tilt up/down   R/L: zoom   Cross: sit / stand up */
+     * stick: walk (relative to the camera)   D-pad: orbit left/right, tilt up/down   R/L: zoom   Cross: sit / stand up / switch
+     * Triangle: first person on/off. In first person the stick only looks around (no walking); D-pad and R/L do nothing. */
     float ax = 0, ay = 0;
     if (M3D_KEYS->analogX > 24 || M3D_KEYS->analogX < -24) ax = M3D_KEYS->analogX / 128.f;
     if (M3D_KEYS->analogY > 24 || M3D_KEYS->analogY < -24) ay = M3D_KEYS->analogY / 128.f;
-    if (M3D_KEYS->held.right) camYaw += dt * 1.8f;
-    if (M3D_KEYS->held.left)  camYaw -= dt * 1.8f;
-    if (M3D_KEYS->held.up)    camPitch += dt * 0.9f;
-    if (M3D_KEYS->held.down)  camPitch -= dt * 0.9f;
-    camPitch = clampf(camPitch, 0.05f, 1.25f);
-    if (M3D_KEYS->held.R) camDist -= dt * 6.0f;
-    if (M3D_KEYS->held.L) camDist += dt * 6.0f;
-    camDist = clampf(camDist, kDistMin, kDistMax);
+    if (M3D_KEYS->pressed.triangle) {
+      fpv = !fpv;
+      pspLogWrite("[KLL-EV] first person %d", (int)fpv);
+      if (fpv) { fpvYaw = girl.heading(); fpvPitch = 0.f; fpvEyeY = girl.seated() ? 2.6f : 3.5f; }
+      else     { camYaw = fpvYaw; }                       /* the orbit camera comes back behind where she was looking */
+    }
+    if (fpv) {
+      fpvYaw += ax * dt * 2.2f;                           /* stick right = turn right */
+      fpvPitch = clampf(fpvPitch - ay * dt * 1.6f, -1.2f, 1.2f);   /* stick up = look up */
+    } else {
+      if (M3D_KEYS->held.right) camYaw += dt * 1.8f;
+      if (M3D_KEYS->held.left)  camYaw -= dt * 1.8f;
+      if (M3D_KEYS->held.up)    camPitch += dt * 0.9f;
+      if (M3D_KEYS->held.down)  camPitch -= dt * 0.9f;
+      camPitch = clampf(camPitch, 0.05f, 1.25f);
+      if (M3D_KEYS->held.R) camDist -= dt * 6.0f;
+      if (M3D_KEYS->held.L) camDist += dt * 6.0f;
+      camDist = clampf(camDist, kDistMin, kDistMax);
+    }
     {
       Girl::Input gi;
       float f = -ay, r = ax;                                   /* stick up = forward */
-      gi.dirX = sinf(camYaw) * f + cosf(camYaw) * r;
-      gi.dirZ = -cosf(camYaw) * f + sinf(camYaw) * r;
+      float sy, cy; vf_sincos(camYaw, &sy, &cy);
+      gi.dirX = sy * f + cy * r;
+      gi.dirZ = -cy * f + sy * r;
+      if (fpv) { gi.dirX = 0.f; gi.dirZ = 0.f; }          /* no walking in first person */
       gi.interact = M3D_KEYS->pressed.cross;
-      girl.update(dt, gi);
+      /* Cross near the couch sits; otherwise near the tv / lava lamp / floor light / wall switch it toggles that light */
+      if (gi.interact && girl.canAct() && !girl.prompt()) {
+        int act = interactNearest(girl.x(), girl.z());
+        if (act >= 0) {
+          bool *f = interactFlag(room, act); *f = !*f;
+          scene.configureLights(room);
+          pspLogWrite("ROOM: switch %d is now %s", act, *f ? "on" : "off");
+          gi.interact = false;
+        }
+      }
+      { PERF_ZONE(PZ_GIRL_UPD); girl.update(dt, gi); }
     }
-    if (M3D_KEYS->pressed.select)   { hudMode = (hudMode + 1) % 3; }
-    if (M3D_KEYS->pressed.start) break;
+    if (M3D_KEYS->pressed.select)   { hudMode = (hudMode + 1) % 3; pspLogWrite("[KLL-EV] hud mode %d", hudMode); }
     if (helpTimer > 0) helpTimer -= dt;
     perfMark(PB_INPUT);
 
@@ -196,21 +234,34 @@ int main(int argc, char **argv) {
     perfGpuBegin();
     perfMark(PB_PROF);
     M3D_CameraSet(cam);
-    {
+    if (fpv) {
+      /* eyes of the girl: a little in front of her head, height follows sit / stand smoothly */
+      float k = dt * 6.f; if (k > 1.f) k = 1.f;
+      fpvEyeY += ((girl.seated() ? 2.6f : 3.5f) - fpvEyeY) * k;
+      float sp, cp, sya, cya, sh, ch;
+      vf_sincos(fpvPitch, &sp, &cp); vf_sincos(fpvYaw, &sya, &cya); vf_sincos(girl.heading(), &sh, &ch);
+      float dx = sya * cp, dy = sp, dz = -cya * cp;
+      float ex = girl.x() + sh * 0.15f, ez = girl.z() - ch * 0.15f;
+      M3D_CameraSetPosition(cam, ex, fpvEyeY, ez);
+      M3D_CameraSetEye(cam, ex + dx, fpvEyeY + dy, ez + dz);
+      cullSetCamera(ex, fpvEyeY, ez, ex + dx, fpvEyeY + dy, ez + dz);
+    } else {
       /* eye = look-at point pulled back along the orbit direction, shortened until it is inside the room */
       float tx = girl.x(), ty = girl.seated() ? kLookAtH - 0.5f : kLookAtH, tz = girl.z();
-      float dx = -sinf(camYaw) * cosf(camPitch), dy = sinf(camPitch), dz = cosf(camYaw) * cosf(camPitch);
+      float sya, cya, sp, cp; vf_sincos(camYaw, &sya, &cya); vf_sincos(camPitch, &sp, &cp);
+      float dx = -sya * cp, dy = sp, dz = cya * cp;
       float d = camDist;
       const float pad = 0.5f;
-      if (dx > 1e-4f)  d = fminf(d, (ROOM_X1 - pad - tx) / dx);
-      if (dx < -1e-4f) d = fminf(d, (ROOM_X0 + pad - tx) / dx);
-      if (dz > 1e-4f)  d = fminf(d, (ROOM_Z1 - pad - tz) / dz);
-      if (dz < -1e-4f) d = fminf(d, (ROOM_Z0 + pad - tz) / dz);
-      if (dy > 1e-4f)  d = fminf(d, (ROOM_H - pad - ty) / dy);
-      if (dy < -1e-4f) d = fminf(d, (0.4f - ty) / dy);
+      if (dx > 1e-4f)  d = vf_minf(d, (ROOM_X1 - pad - tx) / dx);
+      if (dx < -1e-4f) d = vf_minf(d, (ROOM_X0 + pad - tx) / dx);
+      if (dz > 1e-4f)  d = vf_minf(d, (ROOM_Z1 - pad - tz) / dz);
+      if (dz < -1e-4f) d = vf_minf(d, (ROOM_Z0 + pad - tz) / dz);
+      if (dy > 1e-4f)  d = vf_minf(d, (ROOM_H - pad - ty) / dy);
+      if (dy < -1e-4f) d = vf_minf(d, (0.4f - ty) / dy);
       if (d < 1.5f) d = 1.5f;
       M3D_CameraSetPosition(cam, tx + dx * d, ty + dy * d, tz + dz * d);
       M3D_CameraSetEye(cam, tx, ty, tz);
+      cullSetCamera(tx + dx * d, ty + dy * d, tz + dz * d, tx, ty, tz);
     }
     {
       PerfContext pc;
@@ -221,8 +272,10 @@ int main(int argc, char **argv) {
       perfContext(pc);
     }
     perfMark(PB_CAMERA);
-    scene.render(cam, lava, room, &girl);            /* marks sc_* buckets itself */
-    HudInfo hi = { hudMode, fps, helpTimer, &room, girl.prompt() };
+    scene.render(cam, lava, room, fpv ? 0 : &girl);            /* marks sc_* buckets itself */
+    const char *prompt = girl.prompt();
+    if (!prompt && girl.canAct()) { int act = interactNearest(girl.x(), girl.z()); if (act >= 0) prompt = interactPrompt(act, room); }
+    HudInfo hi = { hudMode, fps, helpTimer, &room, prompt };
     hudDraw(hi, lava, g_font0, g_font1);
     perfGpuMark(PG_HUD, PGC_HUD);
     perfMark(PB_HUD);
@@ -231,6 +284,7 @@ int main(int argc, char **argv) {
     perfMark(PB_BUTTONS);
   }
 
+  /* the loop has no exit of its own: the HOME button ends the app through the system's exit callback */
   kirkFeedStop();
   pspLogClose();
   M3D_Quit();

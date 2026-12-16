@@ -78,7 +78,22 @@ struct PerfContext {
   unsigned vramUsed, vramTotal;   /* raw M3D_GetUsedVRAM / M3D_GetTotalVRAM values */
 };
 
+/* Detail timers nested inside the buckets (they overlap the buckets and, for hud_bits, hud_rect). */
+enum PerfZoneId { PZ_GIRL_UPD = 0, PZ_GIRL_COLLIDE, PZ_GIRL_DRAW, PZ_LAVA_SPAWN, PZ_LAVA_REPEL, PZ_LAVA_DRAW,
+                  PZ_HUD_TEXT, PZ_HUD_RECT, PZ_HUD_BITS, PZ_COUNT };
+
 #if KLL_PERF
+#include <pspkernel.h>
+void perfZoneAdd(PerfZoneId z, unsigned us);
+void perfCpuItem(int item, unsigned us);          /* CPU time to submit one model (ids as PerfGpuItem) */
+void perfKirk(unsigned us, int got);              /* one kirk_trng_bulk call, from the feed thread */
+void perfThread(SceUID id, const char *name);     /* include a thread in the per-second thread line */
+struct PerfZone {
+  PerfZoneId z; unsigned long long t;
+  PerfZone(PerfZoneId id) : z(id), t(sceKernelGetSystemTimeWide()) {}
+  ~PerfZone() { perfZoneAdd(z, (unsigned)(sceKernelGetSystemTimeWide() - t)); }
+};
+#define PERF_ZONE(id) PerfZone perfZone_##id(id)
 void perfInit(void);
 /* Charges the time since the previous mark to `b`; returns that time in microseconds. */
 uint32_t perfMark(PerfBucket b);
@@ -99,6 +114,9 @@ void perfGpuMark(int item, PerfGpuClass cls);
 void perfItemInfo(int item, const char *name, unsigned verts, unsigned tris, int lit /*0 off,1 on,2 varies*/);
 void perfLogModelTable(void);
 #else
+#define PERF_ZONE(id) ((void)0)
+static inline void perfKirk(unsigned, int) {}
+static inline void perfThread(int, const char *) {}
 static inline void perfInit(void) {}
 static inline uint32_t perfMark(PerfBucket) { return 0; }
 static inline void perfFrameTop(void) {}

@@ -4,6 +4,8 @@
 #include "psp-log.h"
 #include "perf.h"
 #include "girl.h"
+#include "cull.h"
+#include "model_bounds.h"
 #include <pspkernel.h>
 #include <pspgu.h>
 #include <stdio.h>
@@ -50,6 +52,7 @@ enum ModelId {
   M_FL_STAND, M_FL_SHADE, M_BOOKSHELF, M_BOOKS, M_ART, M_ART_FRAMES,
   M_WINDOW_GLASS, M_WINDOW_FRAME, M_CURTAINS, M_PLANT_POT, M_PLANT_LEAVES,
   M_BLOB_WAX0, M_BLOB_WAX1, M_BLOB_WAX2, M_DOME,
+  M_SWITCH_ON, M_SWITCH_OFF, M_DOOR, M_DOOR_FRAME, M_DOOR_KNOB,
   M_COUNT
 };
 struct ModelDef { const char *file; TexId tex; };
@@ -66,9 +69,12 @@ static const ModelDef kModel[M_COUNT] = {
   {"floorlamp_stand", T_TRIM}, {"floorlamp_shade", T_SHADE}, {"bookshelf", T_TEAK}, {"books", T_BOOKS},
   {"art", T_ART}, {"art_frames", T_ART}, {"window_glass", T_WINDOW}, {"window_frame", T_SHEET},
   {"curtains", T_CURTAIN}, {"plant_pot", T_TERRACOTTA}, {"plant_leaves", T_LEAF},
-  {"blob", T_WAX0}, {"blob", T_WAX1}, {"blob", T_WAX2}, {"blob_dome", T_WAX0}
+  {"blob", T_WAX0}, {"blob", T_WAX1}, {"blob", T_WAX2}, {"blob_dome", T_WAX0},
+  {"switch_on", T_SHEET}, {"switch_off", T_SHEET},
+  {"door", T_TEAK}, {"door_frame", T_TRIM}, {"door_knob", T_BRASS}
 };
 static M3D_Model *g_m[M_COUNT];
+static float g_sph[M_COUNT][8] __attribute__((aligned(16)));   /* {cx, cy, cz, 1, R} per model, world space (tools/gen_bounds.py) */
 
 static bool fileExists(const char *p) {
   SceUID fd = sceIoOpen(p, PSP_O_RDONLY, 0);
@@ -109,8 +115,11 @@ bool Scene::load(void (*progress)(const char *, int, int), char *err, int errLen
     if (!fileExists(path)) { snprintf(err, errLen, "MISSING %s", path); pspLogWrite("LOAD: %s", err); return false; }
     /* M3D loads <name>_mip1.png / _mip2.png inside M3D_LoadTexture, and only when the mipmap switch is on at that moment. */
     M3D_SetMipMapping(kTex[i].mip, kMipBias);
+    unsigned long long t0 = sceKernelGetSystemTimeWide();
+    unsigned v0 = M3D_GetUsedVRAM();
     g_tex[i] = M3D_LoadTexture(path, M3D_IN_VRAM, kTex[i].psm);
     if (!g_tex[i]) { snprintf(err, errLen, "BAD TEXTURE %s", path); pspLogWrite("LOAD: %s", err); return false; }
+    pspLogWrite("[KLL-LOAD] tex %s %u us vram+%u", kTex[i].file, (unsigned)(sceKernelGetSystemTimeWide() - t0), M3D_GetUsedVRAM() - v0);
     if (progress) progress(kTex[i].file, ++step, total);
   }
   for (int i = 0; i < M_COUNT; ++i) {
@@ -118,16 +127,28 @@ bool Scene::load(void (*progress)(const char *, int, int), char *err, int errLen
     snprintf(path, sizeof(path), "%sassets/models/%s.ply", appDir(), kModel[i].file);
     plyCounts(path, &g_verts[i], &g_tris[i]);
     if (!fileExists(path)) { snprintf(err, errLen, "MISSING %s", path); pspLogWrite("LOAD: %s", err); return false; }
+    unsigned long long t0 = sceKernelGetSystemTimeWide();
     g_m[i] = M3D_LoadModelPLY(path, 0, COLOR_5650);
     if (!g_m[i]) { snprintf(err, errLen, "BAD MODEL %s", path); pspLogWrite("LOAD: %s", err); return false; }
     M3D_ModelSetTexture(g_m[i], 0, 0, g_tex[kModel[i].tex]);
+    pspLogWrite("[KLL-LOAD] model %s %u us tris=%u", kModel[i].file, (unsigned)(sceKernelGetSystemTimeWide() - t0), g_tris[i]);
     if (progress) progress(kModel[i].file, ++step, total);
+  }
+  for (int i = 0; i < M_COUNT; ++i) {          /* bounding spheres for the VFPU culling; no entry = never culled */
+    float *sp = g_sph[i];
+    sp[0] = sp[1] = sp[2] = 0.f; sp[3] = 1.f; sp[4] = 1e9f; sp[5] = sp[6] = sp[7] = 0.f;
+    for (unsigned k = 0; k < sizeof(kModelBounds) / sizeof(kModelBounds[0]); ++k)
+      if (!strcmp(kModelBounds[k].name, kModel[i].file)) {
+        sp[0] = kModelBounds[k].cx; sp[1] = kModelBounds[k].cy; sp[2] = kModelBounds[k].cz; sp[4] = kModelBounds[k].r;
+        break;
+      }
   }
   /* material setup */
   M3D_ModelSetTextureMapping(g_m[M_LAMP_BASE], 0, 0, 0, M3D_ENVIRONMENT_MAP);
   M3D_ModelSetTextureMapping(g_m[M_LAMP_CAP], 0, 0, 0, M3D_ENVIRONMENT_MAP);
   M3D_ModelSetTextureMapping(g_m[M_CREDENZA_PULLS], 0, 0, 0, M3D_ENVIRONMENT_MAP);
   M3D_ModelSetTextureMapping(g_m[M_TV_KNOBS], 0, 0, 0, M3D_ENVIRONMENT_MAP);
+  M3D_ModelSetTextureMapping(g_m[M_DOOR_KNOB], 0, 0, 0, M3D_ENVIRONMENT_MAP);
   M3D_ModelSetTextureMapping(g_m[M_TV_ANTENNA], 0, 0, 0, M3D_ENVIRONMENT_MAP);
   static u8 tvAnim[17] = {16, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
   M3D_ModelTexture3D_Animate(g_m[M_TV_SCREEN], 0, 0, 4, 4, tvAnim, 0.35f);
@@ -190,7 +211,14 @@ static void lightsOff() {
 }
 
 static inline void drawModel(int id, int transparent, PerfGpuClass cls) {
+  if (!cullSphere(g_sph[id])) return;          /* outside the view frustum: no submit, no GE vertex work */
+#if KLL_PERF
+  unsigned long long t0 = sceKernelGetSystemTimeWide();
+#endif
   M3D_ModelRender(g_m[id], transparent);
+#if KLL_PERF
+  perfCpuItem(id, (unsigned)(sceKernelGetSystemTimeWide() - t0));
+#endif
   perfCount(PC_MODELS);
   perfGpuMark(id, cls);
 }
@@ -205,13 +233,14 @@ void Scene::render(M3D_Camera *cam, Lava &lava, const RoomState &s, Girl *girl) 
     M_CREDENZA, M_CREDENZA_PULLS, M_LAMP_BASE, M_LAMP_CAP, M_RUG, M_COUCH, M_COUCH_LEGS, M_PILLOWS,
     M_COFFEE_TABLE, M_COFFEE_MISC, M_COFFEE_CERAMIC, M_TV_CABINET, M_TV_BEZEL, M_TV_GRILLE, M_TV_KNOBS,
     M_TV_ANTENNA, M_FL_STAND, M_BOOKSHELF, M_BOOKS, M_ART, M_ART_FRAMES, M_WINDOW_FRAME, M_CURTAINS,
-    M_PLANT_POT, M_PLANT_LEAVES
+    M_PLANT_POT, M_PLANT_LEAVES, M_DOOR, M_DOOR_FRAME, M_DOOR_KNOB
   };
   for (unsigned i = 0; i < sizeof(solid) / sizeof(solid[0]); ++i) {
     drawModel(solid[i], 0, PGC_SOLID);
   }
-  if (girl) {          /* lit by the room's lights, drawn before the translucent layers */
-    girl->render();
+  drawModel(s.ceiling ? M_SWITCH_ON : M_SWITCH_OFF, 0, PGC_SOLID);     /* wall switch for the pendant */
+  if (girl && cullSphere(girl->x(), 2.1f, girl->z(), 3.0f)) {   /* lit by the room's lights, drawn before the translucent layers */
+    { PERF_ZONE(PZ_GIRL_DRAW); girl->render(); }
     perfCount(PC_MODELS);
     perfGpuMark(PG_GIRL, PGC_SOLID);
   }
