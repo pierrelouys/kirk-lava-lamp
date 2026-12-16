@@ -8,9 +8,9 @@ It runs on a real PSP-1000.
 
 *Compact HUD. The girl stands beside the lamp in the 1970s living room, with the bookshelf, the orange wall art and the green armchair around her. The strip at the bottom shows the latest KIRK record as hex, 4148 draws so far at 99 draws per second, 19 bubbles alive and 30 fps.*
 
-<video src="img/lava-lamp-clip.mp4" poster="img/lava-lamp-clip.png" controls muted playsinline width="480"></video>
+https://github.com/user-attachments/assets/9a936518-a041-4d77-b4ce-3fd9da24b39f
 
-*45 s, [direct link](img/lava-lamp-clip.mp4). The girl pads over to admire the wax while KIRK quietly rolls dice behind the curtain. Every blob in there was born from real hardware entropy, and she has no idea.*
+*The girl pads over to admire the wax while KIRK quietly rolls dice behind the curtain. Every blob in there was born from real hardware entropy, and she has no idea.*
 
 ## How KIRK drives the lamp
 
