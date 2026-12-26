@@ -1,0 +1,1 @@
+window.tj=1;

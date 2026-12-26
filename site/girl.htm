@@ -1,0 +1,22 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><title>Who's that girl?</title>
+<style type="text/css">body{background-color:#1a0826;color:#ffe9c9;margin:0;font-family:sans-serif}td{color:#ffe9c9}
+a{color:#2ff3e0;font-weight:bold}a:hover{background-color:#ff2f86;color:#fff}h2{color:#ffcd1e;border-bottom:3px solid #ff2f86;margin:6px}
+.wm{display:-wap-marquee;-wap-marquee-style:alternate;-wap-marquee-loop:infinite;width:400px;color:#2ff3e0}</style></head>
+<body bgcolor="#1a0826" text="#ffe9c9" link="#2ff3e0" vlink="#2ff3e0"><center><table width="460" bgcolor="#ffcd1e"><tr><td><marquee direction="left" scrollamount="4" ><font color="#1a0826" size="4"><b>WHO'S THAT GIRL? * WHO'S THAT GIRL? * WHO'S THAT GIRL?</b></font></marquee></td></tr></table>
+<table width="460"><tr><td><img name="her" src="her.jpg" width="135" height="189" alt="Her"></td><td align="center">
+<h2>Lava lamp girl</h2><p>She stands. She walks. She sits on the couch and watches the wax.<br>Every bubble comes from real hardware randomness.<br><font color="#ff2f86">She has no idea.</font></p>
+<p>No parents. No backstory. One mesh, one texture.<br>Born from reference pictures, an image generator and a 3D model maker.</p></td></tr></table>
+<h2>Some say she has never been seen to blink</h2><img src="eyes.jpg" width="216" height="204" alt="Her face">
+<p>You have been watching for <b id="s">0</b> s. Blinks seen: <b>0</b>.</p><input type="button" value="Ask her to blink" onclick="ask()">
+<p id="r">&#160;</p><p><blink><font color="#ffcd1e">(this text blinks, so somebody does)</font></blink></p>
+<h2>Is it really 1974 for her?</h2><img src="her_tv.jpg" width="300" height="191" alt="Her, watching the test card on a wooden television"><p id="y">Ask your PSP what year it is.</p><input type="button" value="Check the clocks" onclick="year()">
+<h2>Can you trust her?</h2><p id="a">She has been alone with your random numbers.</p><input type="button" value="Did she peek?" onclick="T('a','She never touched them. She only watched. Constantly.')"><input type="button" value="Would she lie?" onclick="T('a','She has 3 moves, and none of them is lying.')">
+<h2>Can she trust you?</h2><p id="q">Will you keep the battery charged?</p><input type="button" value="Yes" onclick="me(1)"><input type="button" value="No" onclick="me(0)">
+<p><a href="index.html">Lamp</a> | <a href="girl.htm">Who's that girl?</a> | <a href="show.htm">Stir the wax</a> | <a href="clip.htm">Watch her</a></p></center>
+<script type="text/javascript">function T(i,s){document.getElementById(i).firstChild.nodeValue=String(s)}
+var n=0,k=0,m=0,q=['Will you come back to the room?','Will you let her have the couch?','Will you blink first?'];
+setInterval(function(){T('s',++n)},1000);
+function ask(){var r=['...','She heard you.','No.','You blinked. She saw.'];T('r',r[k++%4])}
+function year(){var y=new Date().getFullYear();T('y','Your PSP says '+y+'. Her curtains say 1974. That is '+(y-1974)+' years, and she has not aged a frame.')}
+var i=0;function me(v){if(i>3)i=m=0;else{m+=i<3?v:1-v;i++}T('q',i<1?'Will you keep the battery charged?':i<4?q[i-1]:(m>2?'She trusts you. She moves over on the couch.':'She does not trust you. She will keep watching.')+' (press to restart)')}</script></body></html>

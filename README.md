@@ -2,7 +2,8 @@
 
     site/        the website; site/dl/EBOOT.PBP is the built installer
     installer/   installer source (make, then copy EBOOT.PBP to site/dl/)
-    tools/       pack.py, run by the Action; art.py redraws sign.gif, mem.png, lava.swf; bench.py makes the benchmark (open bench.htm)
+    tools/       pack.py, run by the Action; art.py redraws sign.gif, mem.png, lava.swf;
+                 shots.py crops the girl page pictures from screenshots
     .github/     builds and publishes on every push to `site`
 
 ## Publish (once)
@@ -20,3 +21,7 @@
 5. Run KIRK Lava Lamp.
 
 Every publish packs the latest existing release. After releasing a new one, re-run the Action.
+
+Pages: girl.htm, show.htm; lab.htm is an unlinked device test. NETFRONT_REFERENCE.md describes the browser; tools/netfront/ reads the firmware.
+tv.htm is the Channel 1974 page, built by tools/tv.py (stir-the-wax: tools/swarm.py).
+clip.htm plays clip.swf, built from captured frames by tools/clip.py FRAME_DIR.
