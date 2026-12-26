@@ -1,5 +1,6 @@
 # XPD extractor
-`make` (PSPDEV) gives an unencrypted `EBOOT.PBP`.
+`make -j"$(nproc)"` (PSPDEV) gives an unencrypted `EBOOT.PBP`. It links without the C
+library or zlib, which keeps it small.
 
 Use it for any app: zip your files with paths from the Memory Stick root
 (`PSP/GAME/MYAPP/...`), name it `data.zip`, and publish with:

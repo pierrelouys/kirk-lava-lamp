@@ -2,7 +2,7 @@
 
     site/        the website; site/dl/EBOOT.PBP is the built installer
     installer/   installer source (make, then copy EBOOT.PBP to site/dl/)
-    tools/       pack.py, run by the Action
+    tools/       pack.py, run by the Action; art.py redraws sign.gif, mem.png, lava.swf
     .github/     builds and publishes on every push to `site`
 
 ## Publish (once)
