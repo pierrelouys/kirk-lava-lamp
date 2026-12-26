@@ -7,8 +7,6 @@ permissions:
   contents: read
   pages: write
   id-token: write
-env:
-  RELEASE: https://github.com/pierrelouys/kirk-lava-lamp/releases/download/20261202/KIRK_LAVA_LAMP_20261202.zip
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -19,7 +17,9 @@ jobs:
       - uses: actions/checkout@v4
       - id: pages
         uses: actions/configure-pages@v5
-      - run: python3 tools/pack.py "$RELEASE" "${{ steps.pages.outputs.base_url }}"
+      - run: python3 tools/pack.py "$GITHUB_REPOSITORY" "${{ steps.pages.outputs.base_url }}"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

@@ -19,4 +19,4 @@
 4. Run "Installer" from Game, Memory Stick. It unpacks the lamp and removes itself.
 5. Run KIRK Lava Lamp.
 
-New release: change `RELEASE` in `.github/workflows/pages.yml` and push.
+Every publish packs the latest existing release. After releasing a new one, re-run the Action.
