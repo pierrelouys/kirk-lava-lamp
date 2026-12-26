@@ -1,0 +1,129 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html><head>
+<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">
+<title>KIRK Lava Lamp</title>
+<style type="text/css">
+body{background-color:#1a0826;color:#ffe9c9;margin:0;font-family:sans-serif}
+a{color:#2ff3e0;font-weight:bold} a:hover{background-color:#ff2f86;color:#ffffff}
+h2{color:#ffcd1e;margin:4px 0;border-bottom:3px solid #ff2f86}
+td{vertical-align:top;color:#ffe9c9}
+.big{font-size:large;border:3px solid #ffcd1e;background-color:#5a1260;padding:5px}
+#b0,#b1,#b2,#b3,#b4,#b5{position:absolute;left:-40px;top:0px;z-index:2}
+input.read{border:0;background-color:#5a1260;color:#2ff3e0;font-weight:bold;text-align:center}
+.warn{border:3px solid #ff2f86;background-color:#ffcd1e;color:#1a0826;font-weight:bold;padding:4px}
+</style>
+<script type="text/javascript">var okimg = 0; document.write('<style type="text/css">#nojs{display:none}</style>');</script>
+</head><body bgcolor="#1a0826" text="#ffe9c9">
+<center><b>Benchmark 5 of 5: none of the three. Hands off.</b></center>
+<div id="b0"><img src="o1.gif" alt=""></div><div id="b1"><img src="o2.gif" alt=""></div><div id="b2"><img src="o1.gif" alt=""></div><div id="b3"><img src="o2.gif" alt=""></div><div id="b4"><img src="o1.gif" alt=""></div><div id="b5"><img src="o2.gif" alt=""></div><div style="position:absolute;left:-600px;top:0px;width:420px" class="warn">Bubbles stuck? View &gt; Display Mode &gt; Normal</div><center>
+<div id="nojs" class="warn">JavaScript is off: Tools &gt; Settings &gt; View Settings, turn JavaScript on.</div>
+<div id="wimg" class="warn" style="display:none">No pictures? Tools &gt; Settings &gt; View Settings, turn Images on.</div>
+<img src="s0.jpg" width="420" height="26" alt="">
+<table width="460" cellpadding="0" cellspacing="0"><tr>
+<td width="100"><img src="s0.jpg" width="96" height="232" alt="Lava lamp"></td>
+<td align="center"><img src="s0.jpg" width="360" height="96" alt="KIRK Lava Lamp" onload="okimg=1">
+<p><font size="4">Every bubble is born from your PSP&#8217;s<br><font color="#ffcd1e">hardware random number generator</font>.</font></p>
+<p><a class="big" href="get.htm">Get the lamp</a></p>
+<p><a href="#room">See the room</a> &nbsp; <a href="javascript:calm()">Bubbles on/off</a></p></td></tr></table>
+<table width="460" cellpadding="2" cellspacing="0" bgcolor="#ffcd1e"><tr><td><font color="#1a0826"><b>REAL-TIME 3D * 1970s LIVING ROOM * RUNS ON A REAL PSP-1000 * NO SOFTWARE RANDOM FALLBACK *</b></font></td></tr></table>
+<img src="mem.png" width="420" height="26" alt="">
+
+<a name="room"></a><h2>Step into the room</h2>
+<table width="460" cellspacing="4"><tr><td><img src="s0.jpg" width="224" height="127" alt="Screenshot 1"></td><td><img src="s1.jpg" width="224" height="127" alt="Screenshot 2"></td></tr></table>
+<table width="460" cellpadding="2" cellspacing="0" bgcolor="#ff2f86"><tr><td><font color="#1a0826"><b>WALK AROUND * SIT ON THE COUCH * FLIP THE SWITCHES * GO FIRST PERSON *</b></font></td></tr></table>
+<h2>One roll, one bubble</h2>
+<table width="460" cellpadding="4" cellspacing="3">
+<tr><td bgcolor="#5a1260">KIRK hands over 28 bytes: an 8-byte counter and 20 random bytes.</td>
+<td bgcolor="#7a1a58">Those bytes pick the size, heat, colour, wobble and drift.</td>
+<td bgcolor="#92284a">A bubble pinches off. You will not see that exact one again.</td></tr></table>
+<h2>This page can see your PSP</h2>
+<table width="420" cellpadding="4" bgcolor="#5a1260"><tr><td align="center"><input id="who" class="read" type="text" size="48" readonly value="On a PSP, your region and firmware appear here."><br><input id="heap" class="read" type="text" size="48" readonly value=""></td></tr></table>
+<h2>How did you even load this?</h2>
+<p>GitHub only speaks modern TLS. The stock browser does not. A PSP reaches this page with the
+<a href="https://github.com/pierrelouys/psp_netfront_tls"><b>nftls</b> plugin</a>, which gives NetFront TLS 1.2 and 1.3.</p>
+<p><a class="big" href="get.htm">Get the lamp</a></p><p><font size="1">Built for 480&#215;272.</font></p>
+</center><script type="text/javascript">
+var on = true, b = [], N = 6, start = new Date().getTime();
+var psp = navigator.userAgent.indexOf('PSP') >= 0;
+function el(id) { return document.getElementById(id); }
+function show(id) { el(id).style.display = 'block'; }
+function hide(id) { el(id).style.display = 'none'; }
+// Position follows the clock, so a slow browser skips pixels instead of slowing the bubbles down.
+var speed = [95, 140, 115, 160, 105, 130];
+function tick() {
+  if (!on) return;
+  var sec = (new Date().getTime() - start) / 1000;
+  var top0 = document.body.scrollTop || document.documentElement.scrollTop || 0;
+  for (var i = 0; i < N; i++)
+    b[i].style.top = (top0 + 272 - Math.floor(sec * speed[i] + i * 97) % 300) + 'px';
+}
+function calm() {
+  on = !on;
+  for (var i = 0; i < N; i++) b[i].style.visibility = on ? 'visible' : 'hidden';
+}
+for (var i = 0; i < N; i++) {
+  b[i] = el('b' + i);
+  b[i].style.left = (i % 2 ? 444 - i : 2 + i) + 'px';
+}
+setInterval(tick, 60);
+function plug(type) {
+  var m = navigator.mimeTypes && navigator.mimeTypes[type];
+  return m && m.enabledPlugin;
+}
+if (psp) {
+  setTimeout(function () { if (!okimg) show('wimg'); }, 10000);
+}
+</script><script type="text/javascript">
+if (plug('application/x-psp-extplugin'))
+  document.write('<object name="pspext" type="application/x-psp-extplugin"></object>');
+</script><script type="text/javascript">
+var area = {J1: 'Japan', UC2: 'North America', CEL: 'Europe', CEK: 'the UK', KR2: 'Korea',
+  MX2: 'Mexico', AU3: 'Australia/NZ', E12: 'South Asia', TW1: 'Taiwan', RU3: 'Russia', CN9: 'China'};
+function heap() {
+  var p = pspext.sysGetHeapUsePeak(), all = pspext.sysGetTotalHeapSize();
+  el('heap').value = 'Peak memory: ' + Math.round(p / 1024) +
+      ' KB of ' + Math.round(all / 1024) + ' KB';
+}
+if (psp) setTimeout(function () {
+  if (!window.pspext || !pspext.sysGetEnv) return;
+  var v = String(pspext.sysGetEnv('x-psp-browser')), c = String(pspext.sysGetEnv('x-psp-productcode'));
+  var m = v.match(/system=([0-9.]+)/);
+  el('who').value = 'Hello, PSP from ' + (area[c] || 'parts unknown') +
+      '! System software ' + (m ? m[1] : parseFloat(v));
+  heap();
+  setInterval(heap, 3000);
+}, 1000);
+</script>
+<script type="text/javascript">
+on = false; // the bench drives the bubbles itself
+// still, 1 moving, 6 moving, 6 moving on both axes, 6 blinking in place
+var test = 0, out = [], n, began, last, worst;
+function now() { return new Date().getTime(); }
+function frame() {
+  var t = now(), i, s;
+  if (t - last > worst) worst = t - last;
+  last = t;
+  for (i = 0; i < 6; i++) {
+    s = b[i].style;
+    if ((test == 1 && i == 0) || test == 2 || test == 3) s.top = (20 + (n * 8 + i * 40) % 230) + 'px';
+    if (test == 3) s.left = (2 + i * 80 + n % 20) + 'px';
+    if (test == 4) s.visibility = (n + i) % 2 ? 'visible' : 'hidden';
+  }
+  n++;
+  if (t - began < 3000) { setTimeout(frame, 10); return; }
+  out[test] = Math.round((t - began) / n) + '.' + worst;
+  if (++test < 5) { setTimeout(nextTest, 500); return; }
+  var q = location.search.substring(1);
+  location.href = 'bench-results.htm?' + (q ? q + '_' : '') + out.join('-');
+}
+function nextTest() {
+  for (var i = 0; i < 6; i++) {
+    b[i].style.visibility = 'visible';
+    b[i].style.left = (2 + i * 80) + 'px';
+    b[i].style.top = (40 + i * 30) + 'px';
+  }
+  n = 0; worst = 0; began = last = now(); frame();
+}
+setTimeout(nextTest, 4000);
+</script>
+</body></html>
