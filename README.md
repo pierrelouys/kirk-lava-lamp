@@ -25,3 +25,4 @@ Every publish packs the latest existing release. After releasing a new one, re-r
 Pages: girl.htm, show.htm; lab.htm is an unlinked device test. NETFRONT_REFERENCE.md describes the browser; tools/netfront/ reads the firmware.
 tv.htm is the Channel 1974 page, built by tools/tv.py (stir-the-wax: tools/swarm.py).
 clip.htm plays clip.swf, built from captured frames by tools/clip.py FRAME_DIR.
+tools/split_clip.py cuts clip.swf into s0.swf, s1.swf, ...; clip.htm plays clip_s.swf, which streams them.
