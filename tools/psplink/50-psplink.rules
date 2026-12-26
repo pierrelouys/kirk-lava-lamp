@@ -1,3 +1,0 @@
-# PSP Type-B interface used by PSPLINK (Sony 054c:01c9).
-# Restrict this permission change to the PSP's USB interface only.
-SUBSYSTEM=="usb", ATTR{idVendor}=="054c", ATTR{idProduct}=="01c9", MODE="0666"

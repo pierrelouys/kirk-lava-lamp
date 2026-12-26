@@ -1,6 +1,7 @@
-build/
-build-release/
-build-ppsspp/
-dist/
-KIRK_LAVA_LAMP_*/
-__pycache__/
+site/dl/data.zip
+site/dl/kirklava.xpd
+installer/*.o
+installer/*.elf
+installer/*.prx
+installer/PARAM.SFO
+installer/EBOOT.PBP

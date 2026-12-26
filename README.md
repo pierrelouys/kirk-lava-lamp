@@ -1,87 +1,22 @@
-# KIRK Lava Lamp
+# KIRK Lava Lamp: site branch
 
-A lava lamp whose bubbles are born from the PSP's hardware random number generator. It was built as a gag, as a companion project to kirk-rng. The lamp stands in a 1970s living room, in real-time 3D, built on [M3D](https://github.com/mills32/M3D-for-PlayStation-Portable) by mills32.
+    site/        the website; site/dl/EBOOT.PBP is the built installer
+    installer/   installer source (make, then copy EBOOT.PBP to site/dl/)
+    tools/       pack.py, run by the Action
+    .github/     builds and publishes on every push to `site`
 
-It runs on a real PSP-1000.
+## Publish (once)
+1. Push this folder's contents as the `site` branch.
+2. Settings, Pages, Source: **GitHub Actions**.
+3. Settings, Environments, github-pages, Deployment branches: add `site`.
+4. Actions, pages: re-run if the first run was refused.
 
-![Compact HUD: the girl standing next to the lamp](img/20261202022826.png)
+## Pipeline
+1. The Action downloads the release, moves its files under `PSP/GAME/KIRKLAVA/` as
+   `data.zip`, writes `kirklava.xpd` with the real size and address, and publishes.
+2. On the PSP (nftls plugin on), open the site and choose Install.
+3. The XPD saves the installer and `data.zip` into `PSP/GAME/KIRKLAVAINST/`.
+4. Run "Installer" from Game, Memory Stick. It unpacks the lamp and removes itself.
+5. Run KIRK Lava Lamp.
 
-*Compact HUD. The girl stands beside the lamp in the 1970s living room, with the bookshelf, the orange wall art and the green armchair around her. The strip at the bottom shows the latest KIRK record as hex, 4148 draws so far at 99 draws per second, 19 bubbles alive and 30 fps.*
-
-https://github.com/user-attachments/assets/9a936518-a041-4d77-b4ce-3fd9da24b39f
-
-*The girl pads over to admire the wax while KIRK quietly rolls dice behind the curtain. Every blob in there was born from real hardware entropy, and she has no idea.*
-
-## How KIRK drives the lamp
-
-* A kernel helper (`kcall.prx`, built from `kernel/`, which is mcid's code) exposes the KIRK generator. It is embedded in the EBOOT and written out next to it when the app starts.
-* A low-priority thread (`app/kirk_feed.cpp`) draws 28-byte KIRK records (an 8-byte counter and 20 random bytes) into a ring buffer, so rendering never waits on the chip.
-* Every bubble is created from one record (`Lava::trySpawn` in `app/lava.cpp`). Its bytes pick where the bubble pinches off, its size, temperature, heating and cooling rates, buoyancy, colour, wobble and drift. A further record every 0.25 s gives all the bubbles a sideways nudge.
-* Nothing else in the program is random. If KIRK can't be used the app stops with an error screen. There is no silent software fallback; `-DKIRK_LAVA_DEV_SOFT_RNG=ON` is an explicit, red-bannered option for emulators only, off by default.
-* The HUD shows the live record, its counter and the stream of records as they are drawn, plus the draw rate.
-
-![Full HUD with the room status line](img/20261202022745.png)
-
-*Full HUD. The top left has the controls hint, with the sit-down / stand-up prompt shown near the couch, and the top right lists the KIRK stream, the most recent draws. The TV in the corner shows colour bars. The bottom panel shows the hardware tag, draw #391 at 95 draws per second and 405 us per draw, the current 160-bit KIRK value as hex and as a bit grid, the counter, and the bubble it spawned: #2 from draw 15, with its colour, radius, temperature and position. The line above it reads ceil ON, floor ON, tv ON, lava ON 100%.*
-
-## Controls
-
-| Input | Action |
-|---|---|
-| Analog stick | walk the character, relative to the camera |
-| D-pad left / right | orbit the camera |
-| D-pad up / down | raise / lower the camera |
-| R / L | camera closer / farther |
-| Cross | sit on the couch / stand up; up close to the TV, lava lamp, floor light or the wall switch (room light): turn it on or off |
-| Triangle | first person on / off: she stands still and the stick looks around (no walking) |
-| Select | HUD: full / compact / off (starts compact) |
-| Home | quit (PSP home button) |
-
-## Build
-
-    ./build.sh           EBOOT.PBP only          -> build/eboot/EBOOT.PBP
-    ./build.sh release   profiler compiled out; packages KIRK_LAVA_LAMP_YYYYMMDD/ at the repo root
-    ./build.sh all       builds every target with the profiler, packages the release, stages dist/psplink/ and runs the PRX through PSPLink
-    ./build.sh ppsspp    TEMP: KIRK switched off (software PRNG, no kcall.prx) -> dist/ppsspp/, for PPSSPP only
-    ./build.sh psplink   builds every target and stages dist/psplink/ only
-    ./build.sh clean
-
-The release folder holds the EBOOT, `assets/`, README, LICENSE and THIRD_PARTY_NOTICES.md. Copy it to `ms0:/PSP/GAME/`. The PRX is for PSPLink only: it is never in the release folder and is staged, with its own copy of `assets/`, in `dist/psplink/`. PSPLink setup is in `tools/psplink/README.md`.
-
-The profiler writes a CPU line and two GPU lines to `kirk-lava-lamp.log` once a second (`[KLL-DIAG]`). It is on in the plain build and in `all`, and compiled out of `release` (`KLL_PERF=0`). The log itself still exists in every build, and is written by a background thread.
-
-Each second the profiler also logs `zones` (detail timers), `cpu submit top` (CPU time per model), `threads`, `kirk` and `sys` (vblanks per frame, clocks, memory, logger cost). Slow frames get a `[KLL-HITCH]` breakdown (first 6 per second), loading is timed as `[KLL-LOAD]`, state changes are `[KLL-EV]`, and a stall of 4 s logs `[KLL-WD]`. The timers add some cost of their own; compare against `release` for true frame rate.
-
-Everything the app reads or writes is relative to the EBOOT or PRX it was started from.
-
-M3D is vendored in `third_party/M3D`. CMake does the actual build, with the app in `app/` and the kernel helper in `kernel/`.
-
-## Assets
-
-The models and textures are generated by `tools/gen_assets.py` (numpy and Pillow); `assets/` already contains the output. 
-
-### The girl
-
-Every lava lamp needs someone to stare at it, so there is a girl in the room. Her origin story is questionable.
-
-It began with a folder of reference pictures: Clarisse from *The Castle of Cagliostro* and Lana from *Future Boy Conan*. These were fed to ChatGPT's image generator on the theory that if the results were going to look like bootleg Miyazaki, they might as well look like *good* bootleg Miyazaki. One of the results, the girl standing in a T-pose like a very polite scarecrow, was then handed to Tripo3D, which turned her into a 3D model, gave her a skeleton, and asked no questions. That is how lava lamp girl was born. She has no parents, no backstory and no blinking, because she has one mesh and one texture and has made her peace with it.
-
-From there `tools/import_girl.py` crushes her into what M3D can swallow (one bone per vertex, at most 23 bones, a handful of keyframes) and she gets three moves: stand, walk, and sit on the couch and watch the wax. It is not much of a career, but she has never once complained.
-
-The importer also repairs the export (a missing cheek triangle and a cheek triangle with no eye in its UV island, baked from the mirrored side of the face), makes the skirt panels follow the thighs, and has a `--check` mode that reports arm/skirt and leg/skirt clipping for every frame of every clip (`ARM_DOWN`, `SKIRT_KF`, `SKIRT_KB` can be set from the environment).
-
-`build.sh` runs the generators only when their output is missing.
-
-## Source layout
-
-* `app/main.cpp`: main loop, input, camera
-* `app/kirk_feed.cpp`: the KIRK worker thread and ring buffer
-* `app/lava.cpp`: the wax simulation fed by KIRK records
-* `app/scene.cpp`, `app/girl.cpp`, `app/hud.cpp`, `app/perf.cpp`: room, character, HUD and profiler
-* `kernel/`, `kcall-loader.c`: mcid's KIRK kernel helper and its loader
-* `third_party/M3D/`: M3D (OSLib, AMGLib, Bullet)
-* `tools/`: asset generators, PSPLink runner, release docs
-
-## Licence
-
-The kernel helper in `kernel/` is mcid's (m-c/d) code, MIT licensed; `LICENSE.md` is that licence text. M3D and OSLib are GPLv2 (`third_party/M3D/LICENSE.md`, `third_party/M3D/OSLIB-LICENSE.md`), and linking them means the combined program is distributed under their terms. Third-party components are listed in `tools/release/THIRD_PARTY_NOTICES.md`.
+New release: change `RELEASE` in `.github/workflows/pages.yml` and push.

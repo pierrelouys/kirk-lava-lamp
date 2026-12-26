@@ -1,0 +1,65 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html><head>
+<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">
+<title>KIRK Lava Lamp</title>
+<style type="text/css">
+body{background-color:#1a0826;color:#ffe9c9;margin:0;font-family:sans-serif}
+a{color:#2ff3e0;font-weight:bold} a:hover{background-color:#ff2f86;color:#ffffff}
+h2{color:#ffcd1e;margin:4px 0;border-bottom:3px solid #ff2f86}
+td{vertical-align:top;color:#ffe9c9}
+.big{font-size:large;border:3px solid #ffcd1e;background-color:#5a1260;padding:5px}
+#b0,#b1,#b2,#b3,#b4,#b5{position:absolute;left:-40px;top:0px;z-index:2}
+</style>
+</head><body bgcolor="#1a0826" text="#ffe9c9">
+<div id="b0"><img src="o1.gif" alt=""></div><div id="b1"><img src="o2.gif" alt=""></div><div id="b2"><img src="o1.gif" alt=""></div><div id="b3"><img src="o2.gif" alt=""></div><div id="b4"><img src="o1.gif" alt=""></div><div id="b5"><img src="o2.gif" alt=""></div><center>
+<table width="460" cellpadding="0" cellspacing="0"><tr>
+<td width="100"><img src="lamp.gif" width="96" height="232" alt="Lava lamp"></td>
+<td align="center"><img src="title.gif" width="360" height="96" alt="KIRK Lava Lamp">
+<p><font size="4">Every bubble is born from your PSP&#8217;s<br><font color="#ffcd1e">hardware random number generator</font>.</font></p>
+<p><a class="big" href="get.htm">Get the lamp</a></p>
+<p><a href="#room">See the room</a> &nbsp; <a href="javascript:calm()">Bubbles on/off</a></p></td></tr></table>
+<table width="460" cellpadding="2" cellspacing="0" bgcolor="#ffcd1e"><tr><td><marquee direction="left" scrollamount="3"><font color="#1a0826"><b>REAL-TIME 3D * 1970s LIVING ROOM * RUNS ON A REAL PSP-1000 * NO SOFTWARE RANDOM FALLBACK *</b></font></marquee></td></tr></table>
+<a name="room"></a><h2>Step into the room</h2>
+<table width="460" cellspacing="4"><tr><td><img src="s0.jpg" width="224" height="127" alt="Screenshot 1"></td><td><img src="s1.jpg" width="224" height="127" alt="Screenshot 2"></td></tr></table>
+<table width="460" cellpadding="2" cellspacing="0" bgcolor="#ff2f86"><tr><td><marquee direction="right" scrollamount="3"><font color="#1a0826"><b>WALK AROUND * SIT ON THE COUCH * FLIP THE SWITCHES * GO FIRST PERSON *</b></font></marquee></td></tr></table>
+<h2>One roll, one bubble</h2>
+<table width="460" cellpadding="4" cellspacing="3">
+<tr><td bgcolor="#5a1260">KIRK hands over 28 bytes: an 8-byte counter and 20 random bytes.</td>
+<td bgcolor="#7a1a58">Those bytes pick the size, heat, colour, wobble and drift.</td>
+<td bgcolor="#92284a">A bubble pinches off. You will not see that exact one again.</td></tr></table>
+<h2>How much PSP is this page?</h2>
+<p><a href="javascript:heap()">Ask the browser</a></p><p id="heap">&nbsp;</p>
+<h2>How did you even load this?</h2>
+<p>GitHub only speaks modern TLS. The stock browser does not. A PSP reaches this page with the
+<b>nftls</b> plugin, which gives NetFront TLS 1.2 and 1.3.</p>
+<p><a class="big" href="get.htm">Get the lamp</a></p><p><font size="1">Built by hand for 480&#215;272.</font></p>
+</center><script type="text/javascript">
+var on = true, t = 0, b = [];
+function tick() {
+  if (!on) return;
+  t++;
+  var top0 = document.body.scrollTop || document.documentElement.scrollTop || 0;
+  for (var i = 0; i < 6; i++) {
+    var s = b[i].style;
+    s.left = ((i < 3 ? 2 : 438) + Math.round(8 * Math.sin(t / 9 + i))) + 'px';
+    s.top = (top0 + 272 - (t * (2 + i % 3) + i * 97) % 300) + 'px';
+  }
+}
+function calm() {
+  on = !on;
+  for (var i = 0; i < 6; i++) b[i].style.visibility = on ? 'visible' : 'hidden';
+}
+for (var i = 0; i < 6; i++) b[i] = document.getElementById('b' + i);
+setInterval(tick, 90);
+</script><script type="text/javascript">
+if (navigator.mimeTypes && navigator.mimeTypes["application/x-psp-extplugin"] &&
+    navigator.mimeTypes["application/x-psp-extplugin"].enabledPlugin)
+  document.write('<object name="pspext" type="application/x-psp-extplugin"></object>');
+function heap() {
+  var m = 'Only a PSP can answer this one.';
+  if (window.pspext) m = 'Peak ' + Math.round(pspext.sysGetHeapUsePeak() / 1024) +
+      ' KB used of ' + Math.round(pspext.sysGetTotalHeapSize() / 1024) + ' KB.';
+  document.getElementById('heap').innerHTML = m;
+}
+</script>
+</body></html>
